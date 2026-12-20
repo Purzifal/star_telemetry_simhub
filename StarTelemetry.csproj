@@ -27,13 +27,12 @@
     <Reference Include="GameReaderCommon" HintPath="$(SimHubDir)GameReaderCommon.dll" Private="false" />
     <Reference Include="Newtonsoft.Json" HintPath="$(SimHubDir)Newtonsoft.Json.dll" Private="false" />
   </ItemGroup>
-  <!-- Same library versions and redirects as SimHub, so its code loads the same way it does inside SimHub. -->
-  <Target Name="LikeSimHub" AfterTargets="Build">
-    <Copy SourceFiles="$(SimHubDir)SimHubWPF.exe.config" DestinationFiles="$(OutDir)StarTelemetry.exe.config" />
-    <Copy SourceFiles="$(SimHubDir)System.Memory.dll;$(SimHubDir)System.Buffers.dll;$(SimHubDir)System.Runtime.CompilerServices.Unsafe.dll" DestinationFolder="$(OutDir)" />
+  <!-- The files to ship. SimHub's own libraries are not shipped: Program loads them from the SimHub install. -->
+  <Target Name="Dist" AfterTargets="Build">
     <ItemGroup>
-      <Dist Include="icon.jpg;LICENSE;$(OutDir)StarTelemetry.exe;$(OutDir)StarTelemetry.exe.config;$(OutDir)Grpc.Core.dll;$(OutDir)Grpc.Core.Api.dll;$(OutDir)grpc_csharp_ext.x86.dll;$(OutDir)System.Memory.dll;$(OutDir)System.Buffers.dll;$(OutDir)System.Runtime.CompilerServices.Unsafe.dll" />
+      <Dist Include="icon.jpg;LICENSE;THIRD_PARTY_NOTICES.txt;$(OutDir)StarTelemetry.exe;$(OutDir)Grpc.Core.dll;$(OutDir)Grpc.Core.Api.dll;$(OutDir)grpc_csharp_ext.x86.dll" />
     </ItemGroup>
+    <RemoveDir Directories="dist" />
     <Copy SourceFiles="@(Dist)" DestinationFolder="dist" />
   </Target>
 </Project>

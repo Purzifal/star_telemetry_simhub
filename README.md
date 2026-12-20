@@ -182,3 +182,5 @@ dotnet build tests\IntegrationTest.csproj -c Release -p:OutDir=<folder>\
 ## Licence
 
 Released under the [Star Citizen Developer Terms and Licence](LICENSE) from Roberts Space Industries, the same terms as CIG's own community tools. In short: free and non-commercial, for Star Citizen only, using only the game's official telemetry interface, with the player in control and their data kept on their own PC. No game artwork or logos are included; the icon is this project's own.
+
+The release also contains gRPC (Apache License 2.0); see [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt). SimHub's own libraries are not included: they are loaded from your SimHub installation.
