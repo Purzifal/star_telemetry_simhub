@@ -1,0 +1,12 @@
+# Build output
+bin/
+obj/
+dist/
+StarTelemetry/
+*.user
+.vs/
+.vscode/
+
+# Python
+__pycache__/
+*.pyc

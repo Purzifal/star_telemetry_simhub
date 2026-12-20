@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Tests the bridge: 32-bit like SimHub, with SimHub's library versions and its parser. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <PlatformTarget>x86</PlatformTarget>
+    <UseWPF>true</UseWPF>
+    <LangVersion>latest</LangVersion>
+    <EnableDefaultItems>false</EnableDefaultItems>
+    <AutoGenerateBindingRedirects>false</AutoGenerateBindingRedirects>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <MSBuildWarningsAsMessages>MSB3277</MSBuildWarningsAsMessages>
+    <SimHubDir>$(SIMHUB_INSTALL_PATH)</SimHubDir>
+    <SimHubDir Condition="'$(SimHubDir)' == ''">C:\Program Files (x86)\SimHub\</SimHubDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="IntegrationTest.cs;ProtoText.cs" />
+    <Reference Include="StarTelemetry" HintPath="..\dist\StarTelemetry.exe" Private="false" />
+    <Reference Include="SimHub.Plugins" HintPath="$(SimHubDir)SimHub.Plugins.dll" Private="false" />
+    <Reference Include="GameReaderCommon" HintPath="$(SimHubDir)GameReaderCommon.dll" Private="false" />
+    <Reference Include="Newtonsoft.Json" HintPath="$(SimHubDir)Newtonsoft.Json.dll" Private="false" />
+    <Reference Include="System.Memory" HintPath="$(SimHubDir)System.Memory.dll" Private="false" />
+  </ItemGroup>
+  <Target Name="LikeSimHub" AfterTargets="Build">
+    <Copy SourceFiles="$(SimHubDir)SimHubWPF.exe.config" DestinationFiles="$(OutDir)IntegrationTest.exe.config" />
+    <ItemGroup><Dist Include="..\dist\*.*" Exclude="..\dist\*.config" /></ItemGroup>
+    <Copy SourceFiles="@(Dist)" DestinationFolder="$(OutDir)" />
+  </Target>
+</Project>
