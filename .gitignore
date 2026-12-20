@@ -10,3 +10,6 @@ StarTelemetry/
 # Python
 __pycache__/
 *.pyc
+
+# Release zips (upload to GitHub Releases instead)
+release/
