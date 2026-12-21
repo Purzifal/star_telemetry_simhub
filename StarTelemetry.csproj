@@ -8,7 +8,7 @@
     <LangVersion>latest</LangVersion>
     <AssemblyName>StarTelemetry</AssemblyName>
     <RootNamespace>StarTelemetrySimHub</RootNamespace>
-    <Version>0.1.0</Version>
+    <Version>0.2.0</Version>
     <EnableDefaultItems>false</EnableDefaultItems>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <AutoGenerateBindingRedirects>false</AutoGenerateBindingRedirects>
