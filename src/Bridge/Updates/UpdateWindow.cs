@@ -91,7 +91,7 @@ namespace StarTelemetrySimHub
             {
                 Say("Downloading from GitHub...");
                 await _updates.Download(_release, new Progress<double>(p => { if (!_stop.IsCancellationRequested) Say($"Downloading from GitHub... {p:P0}"); }), _stop.Token);
-                if (_updates.StartUpdater(_release, _installFolder, _simHubFolder))
+                if (Updates.StartUpdater(_release, _installFolder, _simHubFolder))
                 {
                     Started = true;
                     Close();

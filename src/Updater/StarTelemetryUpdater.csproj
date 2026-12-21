@@ -12,8 +12,8 @@
     <DebugType>none</DebugType>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="*.cs;..\Theme.cs;..\UpdateFiles.cs" />
-    <EmbeddedResource Include="..\update-key.xml" LogicalName="update-key.xml" />
+    <Compile Include="*.cs;..\Shared\*.cs" />
+    <EmbeddedResource Include="..\Shared\update-key.xml" LogicalName="update-key.xml" />
     <Reference Include="System.IO.Compression" />
   </ItemGroup>
 </Project>

@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using static StarTelemetrySimHub.ProtoWire;
 
 namespace StarTelemetrySimHub
 {
@@ -28,7 +29,6 @@ namespace StarTelemetrySimHub
     public sealed class Readings
     {
         private const int MaxDepth = 12; // Stops a message that contains itself from going on for ever.
-        private static readonly object True = true, False = false; // Shared boxed values, so they make no garbage.
         private readonly ProtoMessage _root;
         private readonly ProtoEnum _eventType; // events.events[].type, or null if this game version has no events.
         private readonly List<KeyValuePair<string, ReadingKind>> _kinds = new List<KeyValuePair<string, ReadingKind>>(); // Names in packet order.
@@ -107,8 +107,8 @@ namespace StarTelemetrySimHub
         private void Walk(Node frame, Func<string, int> slots)
         {
             // "<part>.present" for each top-level part (vehicle, actor ...), so a dashboard can tell "not in a vehicle" from zeros.
-            foreach (var f in _root.Fields.Where(f => f.Message != null && !f.Repeated))
-                Put(Naming ? f.Name + ".present" : null, ReadingKind.Bool, frame != null && frame.ContainsKey(f.Name) ? True : False);
+            foreach (var f in _root.Fields)
+                if (f.Message != null && !f.Repeated) Put(Naming ? f.Name + ".present" : null, ReadingKind.Bool, Box(frame != null && frame.ContainsKey(f.Name)));
             Flatten(_root, frame, "", 0, slots);
             if (_eventType == null) return;
             // Events are counted and the last one kept, since each one is only in a single frame.
@@ -134,16 +134,16 @@ namespace StarTelemetrySimHub
                 if (!f.Repeated)
                 {
                     // Says whether an optional reading was sent, since a fixed layout cannot hold "nothing".
-                    if (f.Optional) Put(Naming ? path + ".present" : null, ReadingKind.Bool, node == null ? null : sent ? True : False);
+                    if (f.Optional) Put(Naming ? path + ".present" : null, ReadingKind.Bool, node == null ? null : Box(sent));
                     // Zero, off and empty are never sent, so a plain value that is missing is one of those.
-                    if (node != null && !sent && !f.Optional && f.Message == null) value = ProtoWire.Default(f);
+                    if (node != null && !sent && !f.Optional && f.Message == null) value = Default(f);
                     One(f, value, path, depth, slots);
                     continue;
                 }
 
                 // A list: its count, then a fixed number of entries. Missing entries stay null; extra ones are cut.
                 var list = value as List<object>;
-                Put(Naming ? path + ".count" : null, ReadingKind.Count, node == null ? null : (object)(list?.Count ?? 0));
+                Put(Naming ? path + ".count" : null, ReadingKind.Count, node == null ? null : list?.Count ?? (object)0);
                 int count;
                 if (Naming) { _listSlots.Add(count = slots(path)); _listPaths.Add(path); } // Asked once, by name, then remembered by position.
                 else

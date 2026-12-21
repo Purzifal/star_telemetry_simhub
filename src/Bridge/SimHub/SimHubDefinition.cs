@@ -4,7 +4,6 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 using System.Text;
 using Newtonsoft.Json.Linq;
 using SimHub.Plugins.ExternalSims;
@@ -157,11 +156,10 @@ namespace StarTelemetrySimHub
         {
             switch (t)
             {
-                case BinaryDataType.Byte: case BinaryDataType.Int8: return 1;
-                case BinaryDataType.Int16: case BinaryDataType.UInt16: return 2;
+                case BinaryDataType.Byte: return 1;
                 case BinaryDataType.Int32: case BinaryDataType.UInt32: case BinaryDataType.Float32: return 4;
                 case BinaryDataType.UTF8String: return length;
-                default: return 8;
+                default: return 8; // Double, UInt64.
             }
         }
 
@@ -310,13 +308,12 @@ namespace StarTelemetrySimHub
     /// <summary>Writes packets in the definition's layout: little-endian, packed, strings as zero-ended UTF-8. Makes no garbage.</summary>
     public static class PacketWriter
     {
-        /// <param name="values">In the order of the definition's slots.</param>
+        /// <summary>The header. It changes with every packet.</summary>
         /// <param name="b">Reused for every packet: PacketLength bytes.</param>
-        public static void Write(SimHubDefinition d, PacketHeader h, object[] values, byte[] b)
+        public static void Header(SimHubDefinition d, PacketHeader h, byte[] b)
         {
-            Array.Clear(b, 0, b.Length); // Readings the game did not send stay 0 or empty.
             var i = 0;
-            // The header, field by field (see PacketHeader). "i++" and "i += 2" skip fields that are always 0.
+            // Field by field (see PacketHeader). "i++" and "i += 2" skip fields that are always 0.
             Put(b, ref i, d.GameSignature, 4); Put(b, ref i, d.TelemetrySignature, 4); Put(b, ref i, d.LayoutMajor, 2); Put(b, ref i, d.LayoutMinor, 2);
             Put(b, ref i, h.EmitterId, 8); i++; Put(b, ref i, h.Counter, 8);
             Put(b, ref i, h.Running ? 1u : 0, 1); Put(b, ref i, h.Paused ? 1u : 0, 1); Put(b, ref i, h.SessionId, 8);
@@ -324,8 +321,13 @@ namespace StarTelemetrySimHub
             Put(b, ref i, new Bits { D = h.SessionSeconds }.U64, 8);
             Put(b, ref i, h.Discontinuities, 4);
             if (i != SimHubDefinition.HeaderSize) throw new InvalidOperationException("Header size mismatch.");
+        }
 
-            // The readings, each at its own place.
+        /// <summary>The readings, each at its own place. Only needed when a new frame has arrived.</summary>
+        /// <param name="values">In the order of the definition's slots.</param>
+        public static void Readings(SimHubDefinition d, object[] values, byte[] b)
+        {
+            Array.Clear(b, SimHubDefinition.HeaderSize, b.Length - SimHubDefinition.HeaderSize); // Readings the game did not send stay 0 or empty.
             for (var n = 0; n < d.Slots.Count; n++)
             {
                 var v = values[n];
@@ -349,16 +351,6 @@ namespace StarTelemetrySimHub
         private static void Put(byte[] b, ref int i, ulong v, int size)
         {
             for (var k = 0; k < size; k++, v >>= 8) b[i++] = (byte)v;
-        }
-
-        // Same bits, other type: float and double without making byte arrays.
-        [StructLayout(LayoutKind.Explicit)]
-        private struct Bits
-        {
-            [FieldOffset(0)] public float F;
-            [FieldOffset(0)] public uint U32;
-            [FieldOffset(0)] public double D;
-            [FieldOffset(0)] public ulong U64;
         }
 
         // Cut to fit without splitting a character. The zero after it is already there.

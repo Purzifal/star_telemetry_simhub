@@ -26,14 +26,11 @@ namespace StarTelemetrySimHub
         private static readonly byte[] VersionKey = Encoding.Unicode.GetBytes("VS_VERSION_INFO");       // Start of the exe's version resource.
         private static readonly byte[] VersionSignature = { 0xBD, 0x04, 0xEF, 0xFE };                   // VS_FIXEDFILEINFO signature 0xFEEF04BD.
 
-        // FileDescriptorProto field number to allowed wire types (0 varint, 2 length-prefixed). The first other field ends it.
+        // True if a FileDescriptorProto can have this field with this wire type (0 a number, 2 length-prefixed).
         // Fields: 1 name, 2 package, 3 dependency, 4 message_type, 5 enum_type, 6 service, 7 extension, 8 options,
         // 9 source_code_info, 10 public_dependency, 11 weak_dependency, 12 syntax, 14 edition.
-        private static readonly Dictionary<int, int[]> WireTypes = new Dictionary<int, int[]>
-        {
-            [1] = new[] { 2 }, [2] = new[] { 2 }, [3] = new[] { 2 }, [4] = new[] { 2 }, [5] = new[] { 2 }, [6] = new[] { 2 },
-            [7] = new[] { 2 }, [8] = new[] { 2 }, [9] = new[] { 2 }, [10] = new[] { 0, 2 }, [11] = new[] { 0, 2 }, [12] = new[] { 2 }, [14] = new[] { 0 }
-        };
+        private static bool Allowed(ulong field, int wire) =>
+            wire == 2 ? field >= 1 && field <= 12 : wire == 0 && (field == 10 || field == 11 || field == 14);
 
         /// <summary>The running game, or null. Dispose it when done.</summary>
         public static GameProcess FindRunningGame()
@@ -160,7 +157,7 @@ namespace StarTelemetrySimHub
                 {
                     var tail = new byte[256];
                     var length = ReadAt(file, versionAt, tail);
-                    var sig = Find(tail, length, VersionSignature).FirstOrDefault(-1);
+                    var sig = Find(tail, length, VersionSignature).DefaultIfEmpty(-1).First();
                     if (sig >= 0 && sig + 16 <= length)
                     {
                         uint ms = BitConverter.ToUInt32(tail, sig + 8), ls = BitConverter.ToUInt32(tail, sig + 12);
@@ -217,42 +214,26 @@ namespace StarTelemetrySimHub
             }
         }
 
-        // The first item, or "missing" if there is none (LINQ's FirstOrDefault cannot choose the default).
-        private static int FirstOrDefault(this IEnumerable<int> e, int missing) { foreach (var x in e) return x; return missing; }
-
         // Where a FileDescriptorProto ends: walks field after field while each one is a field a FileDescriptorProto can
         // have, with the right wire type and a length that fits. The first field that does not fit is past the end.
         // Only the first "length" bytes of d count.
         private static int DescriptorEnd(byte[] d, int length)
         {
-            int i = 0;
+            var i = 0;
             try
             {
                 while (i < length)
                 {
                     var j = i;
-                    var tag = Varint(d, ref j, length);
-                    if (!WireTypes.TryGetValue((int)(tag >> 3), out var allowed) || !allowed.Contains((int)(tag & 7))) break;
-                    var value = Varint(d, ref j, length); // The number itself, or the length of a length-prefixed field.
+                    var tag = ProtoWire.Varint(d, ref j, length);
+                    if (!Allowed(tag >> 3, (int)(tag & 7))) break;
+                    var value = ProtoWire.Varint(d, ref j, length); // The number itself, or the length of a length-prefixed field.
                     if ((tag & 7) == 2) { if (value > (ulong)(length - j)) break; j += (int)value; }
                     i = j; // This field fits: the record reaches at least this far.
                 }
             }
-            catch (IndexOutOfRangeException) { } // Ran off the end: the descriptor ends here.
+            catch (InvalidDataException) { } // Ran off the end, or not a number: the descriptor ends here.
             return i;
-        }
-
-        // A protobuf variable-length number: 7 bits per byte, low bits first, top bit set on all but the last byte.
-        private static ulong Varint(byte[] d, ref int i, int length)
-        {
-            ulong value = 0;
-            for (var shift = 0; ; shift += 7)
-            {
-                if (i >= length) throw new IndexOutOfRangeException(); // Past the data read.
-                var b = d[i++];
-                value |= (ulong)(b & 0x7F) << shift;
-                if (b < 0x80 || shift > 63) return value;
-            }
         }
 
         // Windows functions. PROCESS_QUERY_LIMITED_INFORMATION is the least access Windows has; STILL_ACTIVE is the

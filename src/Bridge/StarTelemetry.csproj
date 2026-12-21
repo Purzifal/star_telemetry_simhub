@@ -13,11 +13,12 @@
     <AutoGenerateBindingRedirects>false</AutoGenerateBindingRedirects>
     <MSBuildWarningsAsMessages>MSB3277</MSBuildWarningsAsMessages>
     <DebugType>pdbonly</DebugType>
+    <Root>$(MSBuildThisFileDirectory)..\..\</Root>
     <SimHubDir>$(SIMHUB_INSTALL_PATH)</SimHubDir>
     <SimHubDir Condition="'$(SimHubDir)' == ''">C:\Program Files (x86)\SimHub\</SimHubDir>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="*.cs" />
+    <Compile Include="*.cs;Game\*.cs;SimHub\*.cs;Updates\*.cs;..\Shared\*.cs" />
     <PackageReference Include="Grpc.Core" Version="2.46.6" />
     <Reference Include="System.Security" />
     <Reference Include="System.Management" />
@@ -25,20 +26,20 @@
     <Reference Include="Microsoft.CSharp" />
     <Reference Include="System.IO.Compression" />
     <Reference Include="System.IO.Compression.FileSystem" />
-    <EmbeddedResource Include="update-key.xml" LogicalName="update-key.xml" />
+    <EmbeddedResource Include="..\Shared\update-key.xml" LogicalName="update-key.xml" />
     <!-- Built first, and shipped next to this program. -->
-    <ProjectReference Include="Updater\StarTelemetryUpdater.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\Updater\StarTelemetryUpdater.csproj" ReferenceOutputAssembly="false" />
     <!-- Loaded from SimHub's folder when the bridge runs, so the definition always matches the installed SimHub. -->
     <Reference Include="SimHub.Plugins" HintPath="$(SimHubDir)SimHub.Plugins.dll" Private="false" />
     <Reference Include="GameReaderCommon" HintPath="$(SimHubDir)GameReaderCommon.dll" Private="false" />
     <Reference Include="Newtonsoft.Json" HintPath="$(SimHubDir)Newtonsoft.Json.dll" Private="false" />
   </ItemGroup>
-  <!-- The files to ship. SimHub's own libraries are not shipped: Program loads them from the SimHub install. -->
+  <!-- The files to ship, in dist at the top of the project. SimHub's own libraries are not shipped: Program loads them from the SimHub install. -->
   <Target Name="Dist" AfterTargets="Build">
     <ItemGroup>
-      <Dist Include="icon.jpg;LICENSE;THIRD_PARTY_NOTICES.txt;$(OutDir)StarTelemetry.exe;Updater\bin\$(Configuration)\StarTelemetryUpdater.exe;$(OutDir)Grpc.Core.dll;$(OutDir)Grpc.Core.Api.dll;$(OutDir)grpc_csharp_ext.x86.dll" />
+      <Dist Include="$(Root)icon.jpg;$(Root)LICENSE;$(Root)THIRD_PARTY_NOTICES.txt;$(OutDir)StarTelemetry.exe;..\Updater\bin\$(Configuration)\StarTelemetryUpdater.exe;$(OutDir)Grpc.Core.dll;$(OutDir)Grpc.Core.Api.dll;$(OutDir)grpc_csharp_ext.x86.dll" />
     </ItemGroup>
-    <RemoveDir Directories="dist" />
-    <Copy SourceFiles="@(Dist)" DestinationFolder="dist" />
+    <RemoveDir Directories="$(Root)dist" />
+    <Copy SourceFiles="@(Dist)" DestinationFolder="$(Root)dist" />
   </Target>
 </Project>

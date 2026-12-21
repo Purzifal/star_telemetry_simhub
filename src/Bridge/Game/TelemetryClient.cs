@@ -38,7 +38,6 @@ namespace StarTelemetrySimHub
 
         private readonly Method<byte[], byte[]> _stream; // The TelemetryStream call.
         private readonly ProtoMessage _frame;            // How to decode a frame.
-        private readonly Readings _readings;
         private readonly string _passphrase;
         private readonly int _port;
         private readonly CancellationTokenSource _stop = new CancellationTokenSource(); // Cancelled by Dispose.
@@ -62,22 +61,20 @@ namespace StarTelemetrySimHub
             _frame = schema.Frame;
             _passphrase = passphrase;
             _port = port;
-            _readings = readings;
-            _values = _readings.Empty();
+            Readings = readings;
+            _values = readings.Empty();
         }
 
         /// <summary>The readings: names, kinds and positions.</summary>
-        public Readings Readings => _readings;
-        /// <summary>Every reading and its kind, in packet order.</summary>
-        public IReadOnlyList<KeyValuePair<string, ReadingKind>> Kinds => _readings.Kinds;
+        public Readings Readings { get; }
 
-        /// <summary>All current values, in the order of Kinds. The array is never changed after it is handed out.</summary>
+        /// <summary>All current values, in the order of Readings.Kinds. The array is never changed after it is handed out.</summary>
         public object[] Values => _values;
 
         /// <summary>One current value by name, or null. For tests and checks; the bridge uses positions.</summary>
         public object Get(string name)
         {
-            var i = _readings.IndexOf(name);
+            var i = Readings.IndexOf(name);
             return i < 0 ? null : _values[i];
         }
 
@@ -127,8 +124,8 @@ namespace StarTelemetrySimHub
                 finally
                 {
                     // Nothing old may look live after a drop.
-                    _readings.Reset();
-                    _values = _readings.Empty();
+                    Readings.Reset();
+                    _values = Readings.Empty();
                     try { await channel.ShutdownAsync().ConfigureAwait(false); } catch (Exception) { /* Already closed. */ }
                 }
                 try { await Task.Delay(Retry, _stop.Token).ConfigureAwait(false); } catch (OperationCanceledException) { }
@@ -139,13 +136,13 @@ namespace StarTelemetrySimHub
         private async Task ReadStream(Channel channel)
         {
             var options = new CallOptions(new Metadata { { "authorization", "Bearer " + _passphrase } }, null, _stop.Token);
-            using (var call = channel.CreateCallInvoker().AsyncServerStreamingCall(_stream, null, options, new byte[0])) // Empty request.
+            using (var call = channel.CreateCallInvoker().AsyncServerStreamingCall(_stream, null, options, Array.Empty<byte>())) // Empty request.
             {
                 ulong lastSequence = 0;
                 var advanced = DateTime.UtcNow; // When the last new frame arrived.
                 var unknown = new HashSet<string>(); // Reused for every frame.
                 var next = call.ResponseStream.MoveNext(CancellationToken.None); // The next frame; cancelled through the call's options.
-                Task tick = Task.CompletedTask;
+                var tick = Task.CompletedTask;
                 while (true)
                 {
                     // Wakes at least twice a second to notice when the game stops sending. Only one timer runs at a time.
@@ -167,14 +164,14 @@ namespace StarTelemetrySimHub
                         {
                             lastSequence = sequence;
                             advanced = DateTime.UtcNow;
-                            _values = _readings.Read(frame); // Swapped in whole: readers never see half a frame.
+                            _values = Readings.Read(frame); // Swapped in whole: readers never see half a frame.
                             Set(LinkState.Connected, "Receiving telemetry.");
                         }
                     }
                     _stop.Token.ThrowIfCancellationRequested();
                     if (DateTime.UtcNow - advanced > Silence && State != LinkState.NoData)
                     {
-                        _values = _readings.Empty(); // Better to show nothing than old values as if they were live.
+                        _values = Readings.Empty(); // Better to show nothing than old values as if they were live.
                         Set(LinkState.NoData, "Connected, but the game is not sending telemetry right now.");
                     }
                 }

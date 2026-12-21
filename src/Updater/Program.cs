@@ -21,9 +21,9 @@ namespace StarTelemetryUpdater
                 catch (AbandonedMutexException) { }            // The last one was ended by force: carry on.
                 string Arg(string name) { var i = Array.IndexOf(args, name); return i >= 0 && i + 1 < args.Length ? args[i + 1] : null; }
                 var target = Arg("--install");
-                var installer = target != null && Version.TryParse(Arg("--version"), out var version)
+                var installer = Version.TryParse(Arg("--version"), out var version) && target != null
                     ? new Installer(AppDomain.CurrentDomain.BaseDirectory, target, version) : null;
-                new Application().Run(new UpdaterWindow(installer, installer == null ? null : Version.Parse(Arg("--version")), target, Path.Combine(Arg("--simhub") ?? "", "SimHubWPF.exe")));
+                new Application().Run(new UpdaterWindow(installer, version, target, Path.Combine(Arg("--simhub") ?? "", "SimHubWPF.exe")));
                 single.ReleaseMutex();
             }
         }

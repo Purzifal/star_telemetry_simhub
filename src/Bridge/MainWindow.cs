@@ -21,13 +21,13 @@ namespace StarTelemetrySimHub
         // The passphrase box exists twice: hidden (dots) and shown (plain text). Only one is visible at a time.
         private readonly PasswordBox _hidden = new PasswordBox { MaxLength = 200 };
         private readonly TextBox _shown = new TextBox { MaxLength = 200, Visibility = Visibility.Collapsed };
-        private readonly Button _show = new Button { Content = "Show", Width = 70 };
-        private readonly TextBlock _note = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = Dim, Margin = new Thickness(0, 6, 0, 0) }; // "Saved." and similar.
+        private readonly Button _show = new Button { Content = "Show", Width = 70, Margin = new Thickness(8, 0, 0, 0) };
+        private readonly TextBlock _note = Paragraph("", 6, Dim); // "Saved." and similar.
         private readonly TextBlock _status = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 15 };
         private readonly Ellipse _light = new Ellipse { Width = 12, Height = 12, Margin = new Thickness(0, 0, 10, 0), Fill = Brushes.Orange }; // Green, orange or red.
-        private readonly TextBlock _details = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = Dim, Margin = new Thickness(0, 6, 0, 0) };
+        private readonly TextBlock _details = Paragraph("", 6, Dim);
 
-        private readonly CheckBox _automatic = new CheckBox { Content = new TextBlock { Text = UpdateWindow.Automatic, FontWeight = FontWeights.SemiBold }, Foreground = Text };
+        private readonly CheckBox _automatic = new CheckBox { Content = new TextBlock { Text = UpdateWindow.Automatic, FontWeight = FontWeights.SemiBold }, Foreground = Text, Margin = new Thickness(0, 8, 0, 0) };
         private readonly TextBlock _updateNote = new TextBlock { TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0) };
         private readonly Button _checkNow;
         private readonly string _simHubFolder;
@@ -58,7 +58,6 @@ namespace StarTelemetrySimHub
             DockPanel.SetDock(save, Dock.Right);
             DockPanel.SetDock(_show, Dock.Right);
             row.Children.Add(save);
-            _show.Margin = new Thickness(8, 0, 0, 0);
             row.Children.Add(_show);
             row.Children.Add(boxes);
 
@@ -77,12 +76,10 @@ namespace StarTelemetrySimHub
                 "Treat it like a password. It is saved encrypted, for your Windows account only."
             }) { steps.Inlines.Add(new Run(line)); steps.Inlines.Add(new LineBreak()); }
 
-            var simhub = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = Dim, Margin = new Thickness(0, 6, 0, 0),
-                Text = "Opening this program once adds Star Citizen to SimHub, unless SimHub already has it. After that, SimHub starts the bridge by itself when it needs it, so this window can be closed." };
+            var simhub = Paragraph("Opening this program once adds Star Citizen to SimHub, unless SimHub already has it. After that, SimHub starts the bridge by itself when it needs it, so this window can be closed.", 18, Dim);
 
             // The licence asks community tools to say they are independent.
-            var unofficial = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = Dim, Margin = new Thickness(0, 12, 0, 0),
-                Text = "Star Telemetry is an independent community tool. It is not made, endorsed or supported by Roberts Space Industries, Cloud Imperium Games or SimHub. It only reads telemetry on this PC and never sends anything to the game." };
+            var unofficial = Paragraph("Star Telemetry is an independent community tool. It is not made, endorsed or supported by Roberts Space Industries, Cloud Imperium Games or SimHub. It only reads telemetry on this PC and never sends anything to the game.", 12, Dim);
 
             // Updates. Everything the check does is said right here, before it is turned on.
             _automatic.IsChecked = UpdateSettings.Load().Automatic;
@@ -102,11 +99,9 @@ namespace StarTelemetrySimHub
             panel.Children.Add(row);
             panel.Children.Add(_note);
             panel.Children.Add(steps);
-            _automatic.Margin = new Thickness(0, 8, 0, 0);
             panel.Children.Add(_automatic);
             panel.Children.Add(Paragraph("When SimHub starts Star Telemetry, it asks GitHub for the latest version, at most once a day. GitHub can see your IP address, as any website can. Nothing about you, your passphrase or your game is sent. Nothing is downloaded unless you press Update.", 6));
             panel.Children.Add(updateRow);
-            simhub.Margin = new Thickness(0, 18, 0, 0);
             panel.Children.Add(simhub);
             panel.Children.Add(unofficial);
             Content = panel;

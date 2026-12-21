@@ -164,6 +164,7 @@ public static class IntegrationTest
             // The user already has one, made in SimHub's editor.
             var mine = Path.Combine(output, "user", "StarCitizenTelemetry.simdef");
             var userId = MakeUserDefinition(mine, simhubPort);
+            File.WriteAllText(Path.Combine(output, "icon.jpg"), "x"); // The user's own icon.
             Directory.CreateDirectory(registrations);
             File.WriteAllText(Path.Combine(registrations, userId + ".simlink"), mine);
             bridge.Start();
@@ -179,7 +180,6 @@ public static class IntegrationTest
                 && (string)json["IconPath"] == @"..\icon.jpg" && (int)json["DefaultUDPPort"] == simhubPort && (bool)json["UseExtractorProcess"]
                 && (string)json["ExtractorProcessCommand"] == @"C:\Bridge\StarTelemetry.exe" && ((JArray)json["DetectionProcesses"]).Count == 0, json.ToString().Substring(0, 400));
             var here = Path.GetDirectoryName(mine);
-            File.WriteAllText(Path.Combine(output, "icon.jpg"), "x");
             Check("icon: the user's own is kept", SimHubDefinition.Icon(mine, @"..\icon.jpg") == @"..\icon.jpg");
             var fallback = SimHubDefinition.Icon(mine, @"..\missing.jpg");
             Check("icon: a missing one is replaced by the bridge's icon.jpg", File.Exists(Path.Combine(here, fallback)) && fallback.EndsWith("icon.jpg") && !fallback.Contains(":"), fallback);
@@ -192,7 +192,7 @@ public static class IntegrationTest
 
             // Decode a packet from the first, full frame with SimHub's own code.
             var definition = new SimHubDefinition();
-            var manifest = definition.Build(simdef, bridge.Client.Kinds, new LayoutSizes(output)); // No learned sizes yet.
+            var manifest = definition.Build(simdef, bridge.Client.Readings.Kinds, new LayoutSizes(output)); // No learned sizes yet.
             manifest.SaveToFile(Path.Combine(output, "check.simdef"));
             var parser = new ExternalSimTelemetryParser(new RuntimeExternalSimManifest(manifest));
             Check("SimHub expects the same packet length", parser.ExpectedPacketLength == bridge.Definition.PacketLength, parser.ExpectedPacketLength);

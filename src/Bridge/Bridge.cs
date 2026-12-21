@@ -3,73 +3,11 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Net.Sockets;
-using System.Security.Cryptography;
-using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
 namespace StarTelemetrySimHub
 {
-    /// <summary>
-    /// Saved settings, kept in settings.txt as simple "key=value" lines.
-    /// The passphrase is encrypted with Windows DPAPI for this Windows user, so the file is useless on another PC or account.
-    /// </summary>
-    public sealed class BridgeSettings
-    {
-        /// <summary>Where the bridge keeps its files: settings, log, cached layout and any definition it made.</summary>
-        // STAR_TELEMETRY_DATA moves this folder, for tests. It is read every time (not cached) so a test can set it first.
-        public static string Folder => Environment.GetEnvironmentVariable("STAR_TELEMETRY_DATA")
-            ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StarTelemetry");
-
-        /// <summary>The settings file itself.</summary>
-        public static string FilePath => Path.Combine(Folder, "settings.txt");
-
-        /// <summary>The telemetry passphrase the player pasted, encrypted and Base64 encoded. Empty when none was saved.</summary>
-        public string PassphraseEncrypted = "";
-
-        /// <summary>The game's telemetry port. 2942 is the game's default.</summary>
-        public int TelemetryPort = 2942;
-
-        /// <summary>Reads the settings file. A missing or unreadable file gives the defaults.</summary>
-        public static BridgeSettings Load()
-        {
-            var s = new BridgeSettings();
-            try
-            {
-                foreach (var line in File.ReadAllLines(FilePath))
-                {
-                    var eq = line.IndexOf('=');
-                    if (eq < 0) continue; // Not a "key=value" line: ignore it.
-                    var (key, value) = (line.Substring(0, eq).Trim(), line.Substring(eq + 1).Trim());
-                    if (key == "passphrase") s.PassphraseEncrypted = value;
-                    else if (key == "telemetry_port" && int.TryParse(value, out var t)) s.TelemetryPort = t;
-                }
-            }
-            catch (IOException) { }                 // No file yet, or it is being written: use the defaults.
-            catch (UnauthorizedAccessException) { } // Not allowed to read it: use the defaults.
-            return s;
-        }
-
-        /// <summary>Writes the settings file. A running bridge notices the change through its file watcher.</summary>
-        public void Save()
-        {
-            Directory.CreateDirectory(Folder);
-            File.WriteAllText(FilePath, $"passphrase={PassphraseEncrypted}\ntelemetry_port={TelemetryPort}\n");
-        }
-
-        /// <summary>The passphrase as plain text, or "" if there is none or it cannot be decrypted.</summary>
-        public string GetPassphrase()
-        {
-            if (string.IsNullOrEmpty(PassphraseEncrypted)) return "";
-            try { return Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(PassphraseEncrypted), null, DataProtectionScope.CurrentUser)); }
-            catch (Exception e) when (e is CryptographicException || e is FormatException) { return ""; } // From another PC or user, or damaged.
-        }
-
-        /// <summary>Encrypts and stores the passphrase. An empty value removes it.</summary>
-        public void SetPassphrase(string value) => PassphraseEncrypted = string.IsNullOrEmpty(value) ? ""
-            : Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(value), null, DataProtectionScope.CurrentUser));
-    }
-
     /// <summary>
     /// Waits for the game, reads its schema, keeps SimHub's definition up to date and sends every reading to SimHub.
     /// Readings only: no commands are sent to the game.
@@ -90,7 +28,6 @@ namespace StarTelemetrySimHub
         private readonly string _bridgeExe; // This program's own path, to find or make the definition that starts it.
         private volatile bool _settingsChanged; // Set from the file watcher's thread, read by the loop.
         private Task _loop = Task.CompletedTask;
-        private TelemetryClient _client; // The current connection to the game, or null.
         private string _definitionPath; // The definition found last time, so it is not searched for on every pass.
         private long _packets; // Packets sent since start, for the window. Changed with Interlocked.
 
@@ -103,7 +40,7 @@ namespace StarTelemetrySimHub
         /// <summary>Packets sent to SimHub so far.</summary>
         public long Packets => Interlocked.Read(ref _packets);
         /// <summary>The current connection to the game, or null. For the window and the tests.</summary>
-        public TelemetryClient Client => _client;
+        public TelemetryClient Client { get; private set; }
         /// <summary>The definition in use, with its packet layout. For the tests.</summary>
         public SimHubDefinition Definition { get; private set; }
         /// <summary>Raised for every line worth writing to the log. Never carries the passphrase.</summary>
@@ -139,7 +76,7 @@ namespace StarTelemetrySimHub
                 try { await RunOnce().ConfigureAwait(false); }
                 catch (OperationCanceledException) { } // Stopping.
                 catch (Exception e) { Say("Problem: " + e.Message); Log?.Invoke(e.ToString()); }
-                finally { _client?.Dispose(); _client = null; } // Always close the connection a pass opened.
+                finally { Client?.Dispose(); Client = null; } // Always close the connection a pass opened.
                 try { await Task.Delay(3000, _stop.Token).ConfigureAwait(false); } catch (OperationCanceledException) { }
             }
         }
@@ -197,7 +134,7 @@ namespace StarTelemetrySimHub
                 // 6. Connect to the game and send to SimHub until something changes.
                 var client = new TelemetryClient(schema, readings, passphrase, settings.TelemetryPort);
                 client.Log += m => Log?.Invoke("Telemetry: " + m);
-                _client = client;
+                Client = client;
                 client.Start();
                 await Send(client, definition, sizes, GameRunning).ConfigureAwait(false);
             }
@@ -214,6 +151,7 @@ namespace StarTelemetrySimHub
             object At(object[] v, int i) => i < 0 ? null : v[i];
 
             var packet = new byte[definition.PacketLength]; // Reused for every packet.
+            object[] written = null; // The values that are in the packet now.
             using (var udp = new UdpClient())
             {
                 udp.Connect("127.0.0.1", definition.UdpPort); // SimHub listens on this PC only.
@@ -243,7 +181,8 @@ namespace StarTelemetrySimHub
                         header.UserInControl = At(values, actor) is bool here && here;
                         header.SessionSeconds = (clock.Elapsed - session).TotalSeconds;
                         header.Counter++; // SimHub uses this to spot lost or repeated packets.
-                        PacketWriter.Write(definition, header, values, packet);
+                        PacketWriter.Header(definition, header, packet);
+                        if (values != written) PacketWriter.Readings(definition, written = values, packet); // About one packet in three: the game is slower than 60 a second.
                         udp.Send(packet, packet.Length);
                         Interlocked.Increment(ref _packets);
 

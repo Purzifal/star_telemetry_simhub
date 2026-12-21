@@ -6,16 +6,16 @@ $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 
 if ($NewKey) {
-    if ((Test-Path $KeyFile) -or (Test-Path update-key.xml)) { throw "There already is a key. A new one would stop every installed copy from accepting updates." }
+    if ((Test-Path $KeyFile) -or (Test-Path src\Shared\update-key.xml)) { throw "There already is a key. A new one would stop every installed copy from accepting updates." }
     $rsa = [Security.Cryptography.RSACng]::new(3072)
     New-Item -ItemType Directory -Force (Split-Path $KeyFile) | Out-Null
     [IO.File]::WriteAllText($KeyFile, $rsa.ToXmlString($true))
-    [IO.File]::WriteAllText("$PWD\update-key.xml", $rsa.ToXmlString($false))
+    [IO.File]::WriteAllText("$PWD\src\Shared\update-key.xml", $rsa.ToXmlString($false))
     "Private key: $KeyFile`nKeep a copy in a password manager. Without it, no update can be made that installed copies accept."
     return
 }
 
-dotnet build StarTelemetry.csproj -c Release -v quiet --nologo
+dotnet build src\Bridge\StarTelemetry.csproj -c Release -v quiet --nologo
 if ($LASTEXITCODE) { throw 'The build failed.' }
 $version = ([version](Get-Item dist\StarTelemetry.exe).VersionInfo.FileVersion).ToString(3)
 
@@ -47,7 +47,7 @@ $sha = [Security.Cryptography.HashAlgorithmName]::SHA256; $padding = [Security.C
 $rsa = [Security.Cryptography.RSACng]::new(); $rsa.FromXmlString([IO.File]::ReadAllText($KeyFile))
 $signature = $rsa.SignData($sums, $sha, $padding)
 # Checked with the key that is built into the programs, so a mix-up shows here and not on players' PCs.
-$public = [Security.Cryptography.RSACng]::new(); $public.FromXmlString([IO.File]::ReadAllText("$PWD\update-key.xml"))
+$public = [Security.Cryptography.RSACng]::new(); $public.FromXmlString([IO.File]::ReadAllText("$PWD\src\Shared\update-key.xml"))
 if (-not $public.VerifyData($sums, $signature, $sha, $padding)) { throw 'The release key does not belong to update-key.xml.' }
 [IO.File]::WriteAllText("$out\SHA256SUMS.sig", [Convert]::ToBase64String($signature) + "`n")
 "Ready for the release with tag v${version}: StarTelemetry-$version.zip, SHA256SUMS and SHA256SUMS.sig in $out"

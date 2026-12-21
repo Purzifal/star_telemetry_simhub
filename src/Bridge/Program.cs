@@ -53,7 +53,7 @@ namespace StarTelemetrySimHub
             // A named lock shared by every copy for this Windows user: whoever holds it is the copy that sends.
             using (var single = new Mutex(false, @"Local\StarTelemetrySimHubBridge"))
             {
-                var sender = single.WaitOne(0, false); // Take it without waiting; false if another copy has it.
+                var sender = Take(single); // False if another copy has it.
                 try
                 {
                     if (simhub != null || args.Contains("--headless")) return sender ? RunHeadless(testGame, simhub) : 0; // Already running.
@@ -83,6 +83,14 @@ namespace StarTelemetrySimHub
             return 0;
         }
 
+        // Takes a lock without waiting. If the copy that had it was ended by force, as SimHub does, the lock is free too:
+        // Windows only reports that when something else, such as an open settings window, kept the lock in existence.
+        private static bool Take(Mutex mutex)
+        {
+            try { return mutex.WaitOne(0, false); }
+            catch (AbandonedMutexException) { return true; }
+        }
+
         private const string CheckUpdates = "--check-updates";
         private static string ExePath => Assembly.GetExecutingAssembly().Location;
 
@@ -92,8 +100,7 @@ namespace StarTelemetrySimHub
         {
             using (var single = new Mutex(false, @"Local\StarTelemetryUpdateCheck"))
             {
-                try { if (!single.WaitOne(0, false)) return; } // The message is still open from last time.
-                catch (AbandonedMutexException) { }
+                if (!Take(single)) return; // The message is still open from last time.
                 try
                 {
                     if (!UpdateSettings.Load().Due) return;
@@ -136,7 +143,7 @@ namespace StarTelemetrySimHub
                     if (info.Exists && info.Length > 1 << 20) File.Delete(LogPath); // Keep it small.
                     File.AppendAllText(LogPath, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {line}{Environment.NewLine}");
                 }
-                catch (IOException) { } // A log line is not worth stopping for.
+                catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { } // A log line is not worth stopping for.
         }
 
         // The value after a command-line option, or null.

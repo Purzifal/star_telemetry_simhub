@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -48,22 +49,20 @@ namespace StarTelemetrySimHub
 
         /// <summary>Value name without the shared prefix: VEHICLE_TYPE_GROUND becomes GROUND. Worked out once per value.</summary>
         /// <remarks>Protobuf style puts the enum's name in front of every value; it adds nothing on a dashboard.
-        /// A number the schema does not know (a newer game) comes back as the number itself.</remarks>
+        /// A number the schema does not know (a newer game) comes back as the number itself.
+        /// Only call from one thread at a time (the network thread).</remarks>
         public string Text(int number)
         {
-            lock (_texts) // Called from the network thread; locked in case another thread ever asks too.
+            if (_texts.TryGetValue(number, out var text)) return text;
+            if (!Names.TryGetValue(number, out var name)) text = number.ToString(CultureInfo.InvariantCulture);
+            else
             {
-                if (_texts.TryGetValue(number, out var text)) return text;
-                if (!Names.TryGetValue(number, out var name)) text = number.ToString(CultureInfo.InvariantCulture);
-                else
-                {
-                    // VehicleType -> VEHICLE_TYPE_ : split at each lower-to-upper change, upper case, add "_".
-                    var simple = FullName.Substring(FullName.LastIndexOf('.') + 1);
-                    var prefix = Regex.Replace(simple, "(?<=[a-z0-9])(?=[A-Z])", "_").ToUpperInvariant() + "_";
-                    text = name.StartsWith(prefix, StringComparison.Ordinal) && name.Length > prefix.Length ? name.Substring(prefix.Length) : name;
-                }
-                return _texts[number] = text;
+                // VehicleType -> VEHICLE_TYPE_ : split at each lower-to-upper change, upper case, add "_".
+                var simple = FullName.Substring(FullName.LastIndexOf('.') + 1);
+                var prefix = Regex.Replace(simple, "(?<=[a-z0-9])(?=[A-Z])", "_").ToUpperInvariant() + "_";
+                text = name.StartsWith(prefix, StringComparison.Ordinal) && name.Length > prefix.Length ? name.Substring(prefix.Length) : name;
             }
+            return _texts[number] = text;
         }
     }
 
@@ -213,6 +212,16 @@ namespace StarTelemetrySimHub
         public T Value<T>(string name, T missing) => TryGetValue(name, out var v) && v is T t ? t : missing;
     }
 
+    /// <summary>Same bits, other type: numbers to and from their raw bytes without making byte arrays.</summary>
+    [StructLayout(LayoutKind.Explicit)]
+    internal struct Bits
+    {
+        [FieldOffset(0)] public float F;
+        [FieldOffset(0)] public uint U32;
+        [FieldOffset(0)] public double D;
+        [FieldOffset(0)] public ulong U64;
+    }
+
     /// <summary>Reads protobuf's wire format using a schema loaded at run time.</summary>
     /// <remarks>
     /// Protobuf's binary format is a list of fields, each a tag (field number and wire type) followed by its value:
@@ -221,7 +230,10 @@ namespace StarTelemetrySimHub
     /// </remarks>
     public static class ProtoWire
     {
-        private static readonly object True = true, False = false; // Shared boxed values, so yes/no values make no garbage.
+        private static readonly object True = true, False = false;
+
+        /// <summary>Yes or no as a shared object, so these values make no garbage.</summary>
+        public static object Box(bool value) => value ? True : False;
 
         /// <param name="unknown">Collects "Message #number" for fields the schema does not have.</param>
         /// <exception cref="InvalidDataException">The bytes are damaged or not protobuf.</exception>
@@ -316,9 +328,9 @@ namespace StarTelemetrySimHub
             if (f.Enum != null) return (int)raw;
             switch (f.TypeName)
             {
-                case "double": return BitConverter.Int64BitsToDouble((long)raw);
+                case "double": return new Bits { U64 = raw }.D;
                 // Rounded so 0.3 does not show as 0.300000011920929.
-                case "float": return Math.Round((double)BitConverter.ToSingle(BitConverter.GetBytes((uint)raw), 0), 6);
+                case "float": return Math.Round(new Bits { U32 = (uint)raw }.F, 6);
                 case "int32": case "sfixed32": return (int)raw;
                 case "int64": case "sfixed64": return (long)raw;
                 case "uint32": case "fixed32": return (uint)raw;
@@ -326,7 +338,7 @@ namespace StarTelemetrySimHub
                 // "ZigZag" encoding: 0, -1, 1, -2, 2 ... stored as 0, 1, 2, 3, 4 ... so small negatives stay short.
                 case "sint32": return (int)((uint)raw >> 1) ^ -(int)(raw & 1);
                 case "sint64": return (long)(raw >> 1) ^ -(long)(raw & 1);
-                case "bool": return raw != 0 ? True : False;
+                case "bool": return Box(raw != 0);
                 default: throw new InvalidDataException("Unknown type " + f.TypeName + ".");
             }
         }
@@ -344,8 +356,9 @@ namespace StarTelemetrySimHub
             return v;
         }
 
-        // A variable-length number: 7 bits per byte, low bits first, top bit set on all but the last byte. At most 10 bytes.
-        private static ulong Varint(byte[] d, ref int i, int end)
+        /// <summary>A variable-length number: 7 bits per byte, low bits first, top bit set on all but the last byte. At most 10 bytes.</summary>
+        /// <exception cref="InvalidDataException">It runs past the end, or is too long.</exception>
+        internal static ulong Varint(byte[] d, ref int i, int end)
         {
             ulong value = 0;
             for (var shift = 0; shift < 70; shift += 7)

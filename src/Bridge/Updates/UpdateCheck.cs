@@ -178,7 +178,7 @@ namespace StarTelemetrySimHub
         /// Starts the downloaded updater, which waits for SimHub and this program to close. Windows asks for
         /// administrator permission only if the install folder needs it. Returns false if the player refused that.
         /// </summary>
-        public bool StartUpdater(Release r, string installFolder, string simHubFolder)
+        public static bool StartUpdater(Release r, string installFolder, string simHubFolder)
         {
             string Quoted(string path) => "\"" + path.TrimEnd('\\', '/') + "\"";
             var start = new ProcessStartInfo(Path.Combine(Folder, UpdateFiles.Updater),
