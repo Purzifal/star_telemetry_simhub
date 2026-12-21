@@ -37,6 +37,7 @@ Star Telemetry uses SimHub's [External Sim Integration](https://manual.simhubdas
 - [Updates](#updates)
 - [When the game updates](#when-the-game-updates)
 - [How it works](#how-it-works)
+- [Performance](#performance)
 - [Build and test](#build-and-test)
 - [Licence](#licence)
 
@@ -164,6 +165,21 @@ A small program, `StarTelemetry.exe` (the bridge), sits between the game and Sim
 5. **Sends** every reading to SimHub 60 times a second, repeating the latest game frame in between, since the game sends about 20.
 
 When SimHub starts the bridge, it runs without a window and stops when SimHub closes. Opening `StarTelemetry.exe` yourself shows a window with the status, the passphrase box and the update settings.
+
+## Performance
+
+Star Telemetry is light enough to leave running. Measured over 5 minutes of flying, while sending every reading to SimHub:
+
+| | Average | Range |
+|---|---|---|
+| **Processor** | 0.07% | 0.03–0.12% |
+| **Memory** (as Task Manager shows it) | 17 MB | 16.9–17.2 MB |
+| **Disk** | nothing read or written | |
+| **Graphics card** | not used | |
+
+Measured with version 0.2.1 and Star Citizen 5.0.205 on a processor with 28 threads, where 0.07% is about 2% of one core. It covers Star Telemetry only, not SimHub or your dashboards, and your numbers will differ with your PC.
+
+The program takes about 10.5 MB on disk.
 
 ## Build and test
 
