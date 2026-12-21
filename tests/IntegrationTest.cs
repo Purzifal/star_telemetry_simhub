@@ -92,6 +92,8 @@ public static class IntegrationTest
         else Console.WriteLine("skip  schema against a proto file (set SC_TELEMETRY_PROTO to check it)");
         Check($"schema saved and reused ({first.TotalSeconds:0.0}s, then {again.TotalMilliseconds:0}ms)", Describe(cached.Frame) == Describe(fromGame.Frame) && cachedVersion == version && again < first);
 
+        TooBig(fromGame, Path.Combine(output, "big"));
+
         // 2. The bridge, end to end.
         int simhubPort;
         using (var probe = new UdpClient(0)) simhubPort = ((IPEndPoint)probe.Client.LocalEndPoint).Port;
@@ -190,7 +192,7 @@ public static class IntegrationTest
 
             // Decode a packet from the first, full frame with SimHub's own code.
             var definition = new SimHubDefinition();
-            var manifest = definition.Build(simdef, bridge.Client.Kinds, version);
+            var manifest = definition.Build(simdef, bridge.Client.Kinds, new LayoutSizes(output)); // No learned sizes yet.
             manifest.SaveToFile(Path.Combine(output, "check.simdef"));
             var parser = new ExternalSimTelemetryParser(new RuntimeExternalSimManifest(manifest));
             Check("SimHub expects the same packet length", parser.ExpectedPacketLength == bridge.Definition.PacketLength, parser.ExpectedPacketLength);
@@ -250,7 +252,39 @@ public static class IntegrationTest
             Paste(bridge, Passphrase);
             Check("new passphrase used once saved", Wait(() => bridge.Status == "Sending to SimHub." && bridge.Client?.State == LinkState.Connected, 15), bridge.Status);
 
+            // More was sent than fits (20 weapons, a long title): there is room for it in the next pass.
+            object Fields() => JObject.Parse(File.ReadAllText(simdef))["TelemetryDefinition"]["Fields"];
+            bool Has(string n) => ((JArray)Fields()).Any(f => (string)f["Name"] == SimHubDefinition.Prefix + n);
+            Check("more room: the list grew from 16 to 24", Has("weapons.weapons.24.name") && !Has("weapons.weapons.25.name"));
+            Check("more room: the 20th weapon arrives", Wait(() => bridge.Client?.Get("weapons.weapons.20.name") as string == "gun20", 10));
+            Check("more room: the long title fits", bridge.Definition.Slots.Single(s => s.Name == "actor.state.tracked_contract.details.title").Size == 256);
+            Check("more room: remembered in sizes.txt", File.ReadAllLines(Path.Combine(data, "sizes.txt")).Contains("list weapons.weapons=24"));
+
             Screenshot(bridge, output);
+
+            // The game closes, is updated and comes back. A small file with the same layout stands in for its exe.
+            var small = Path.Combine(output, "StandInGame.exe");
+            var layout = GameSchema.Extract(exe).Files.SelectMany(f => f.Concat(new byte[] { 0xFF })).ToArray();
+            File.WriteAllBytes(small, layout);
+            var log = new List<string>();
+            var stampBefore = File.GetLastWriteTimeUtc(simdef);
+            using (var updated = new Bridge(@"C:\Bridge\StarTelemetry.exe", small))
+            {
+                updated.Log += m => { lock (log) log.Add(m); Console.WriteLine("      restart: " + m); };
+                updated.Start();
+                Check("restart: sends", Wait(() => updated.Status == "Sending to SimHub.", 15), updated.Status);
+                Check("restart: same readings, other game version: definition left alone", File.GetLastWriteTimeUtc(simdef) == stampBefore);
+                File.Delete(small);
+                Check("restart: waits after the game closes", Wait(() => updated.Status == "Waiting for Star Citizen.", 10), updated.Status);
+                // The same layout with one reading renamed: one gone, one new.
+                var text = System.Text.Encoding.GetEncoding(28591).GetString(layout).Replace("uec_balance", "new_balance");
+                File.WriteAllBytes(small, System.Text.Encoding.GetEncoding(28591).GetBytes(text));
+                Check("restart: sends again", Wait(() => updated.Status == "Sending to SimHub.", 15), updated.Status);
+                Check("restart: new reading added, old one gone", Has("actor.state.new_balance") && !Has("actor.state.uec_balance"));
+                Check("restart: the new reading has a value", Wait(() => updated.Client?.Get("actor.state.new_balance") != null, 5));
+                lock (log) Check("restart: the log names what changed", log.Any(m => m.Contains("New: ") && m.Contains("Gone: ") && m.Contains("actor.state.new_balance")));
+                Check("restart: learned sizes kept", Has("weapons.weapons.24.name"));
+            }
         }
         finally
         {
@@ -260,6 +294,23 @@ public static class IntegrationTest
             Check("stops quickly", stop.Elapsed.TotalSeconds < 5, stop.Elapsed);
             listener.Close();
         }
+    }
+
+    // Every list and text remembered at its largest is far more than one packet holds: it must be made to fit.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void TooBig(ProtoSchema schema, string folder)
+    {
+        Directory.CreateDirectory(folder);
+        var names = new Readings(schema.Frame, _ => 1).Kinds.Select(k => k.Key.Replace(".01", "")).ToList();
+        File.WriteAllLines(Path.Combine(folder, "sizes.txt"), names.Where(n => n.EndsWith(".count")).Select(n => "list " + n.Substring(0, n.Length - 6) + "=9999")
+            .Concat(names.Select(n => "text " + n + "=9999")).Concat(new[] { "damaged", "list x=abc" }));
+        var simdef = Path.Combine(folder, "big.simdef");
+        MakeUserDefinition(simdef, 30000);
+        var sizes = new LayoutSizes(folder);
+        Check("sizes: never above the most allowed", sizes.ListSlots("weapons.weapons") == 64 && sizes.TextLength("weapons.weapons.01.name") == 1024);
+        var d = new SimHubDefinition();
+        var (readings, _) = d.Update(simdef, schema.Frame, sizes);
+        Check($"sizes: too much for one packet is made to fit ({readings.Kinds.Count} readings, {d.PacketLength} bytes)", d.PacketLength <= 60000 && sizes.ListSlots("weapons.weapons") < 64);
     }
 
     // What SimHub's editor saves for a new definition with no fields, as in the user's own.

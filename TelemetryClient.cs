@@ -55,14 +55,14 @@ namespace StarTelemetrySimHub
         /// <summary>State changes, for the log. Never carries the passphrase.</summary>
         public event Action<string> Log;
 
-        /// <param name="slots">How many entries each list has in the fixed layout.</param>
-        public TelemetryClient(ProtoSchema schema, string passphrase, int port, Func<string, int> slots)
+        /// <param name="readings">The fixed list of readings, made from the same schema.</param>
+        public TelemetryClient(ProtoSchema schema, Readings readings, string passphrase, int port)
         {
             _stream = new Method<byte[], byte[]>(MethodType.ServerStreaming, schema.Service, "TelemetryStream", Raw, Raw);
             _frame = schema.Frame;
             _passphrase = passphrase;
             _port = port;
-            _readings = new Readings(schema.Frame, slots);
+            _readings = readings;
             _values = _readings.Empty();
         }
 

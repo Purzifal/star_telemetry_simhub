@@ -34,6 +34,8 @@ namespace StarTelemetrySimHub
         private readonly List<KeyValuePair<string, ReadingKind>> _kinds = new List<KeyValuePair<string, ReadingKind>>(); // Names in packet order.
         private readonly Dictionary<string, int> _index = new Dictionary<string, int>(); // Name to position.
         private readonly List<int> _listSlots = new List<int>(); // Entries per list, in the order they are met.
+        private readonly List<string> _listPaths = new List<string>(); // The same lists' names.
+        private readonly int[] _listNeeded; // The most entries sent for each list that did not fit, otherwise 0.
 
         // While reading a frame. Null while the names are being worked out.
         private object[] _o;
@@ -51,6 +53,7 @@ namespace StarTelemetrySimHub
             _root = root;
             _eventType = root.Find("events")?.Message?.Find("events")?.Message?.Find("type")?.Enum;
             Walk(null, slots); // _o is null: this pass records the names.
+            _listNeeded = new int[_listSlots.Count];
         }
 
         /// <summary>Every reading and its kind, in packet order.</summary>
@@ -58,6 +61,13 @@ namespace StarTelemetrySimHub
 
         /// <summary>The position of a reading in the value array, or -1.</summary>
         public int IndexOf(string name) => _index.TryGetValue(name, out var i) ? i : -1;
+
+        /// <summary>Lists the game sent with more entries than fit, and the most it sent. Safe to call from any thread.</summary>
+        public IEnumerable<(string Path, int Count)> Overflows()
+        {
+            for (var i = 0; i < _listNeeded.Length; i++)
+                if (_listNeeded[i] > 0) yield return (_listPaths[i], _listNeeded[i]);
+        }
 
         /// <summary>Nothing received.</summary>
         public object[] Empty() => new object[_kinds.Count];
@@ -135,8 +145,13 @@ namespace StarTelemetrySimHub
                 var list = value as List<object>;
                 Put(Naming ? path + ".count" : null, ReadingKind.Count, node == null ? null : (object)(list?.Count ?? 0));
                 int count;
-                if (Naming) _listSlots.Add(count = slots(path)); // Asked once, by name, then remembered by position.
-                else count = _listSlots[_list++];
+                if (Naming) { _listSlots.Add(count = slots(path)); _listPaths.Add(path); } // Asked once, by name, then remembered by position.
+                else
+                {
+                    count = _listSlots[_list];
+                    if (list?.Count > Math.Max(count, _listNeeded[_list])) _listNeeded[_list] = list.Count; // Too long: more room next time.
+                    _list++;
+                }
                 for (var i = 0; i < count; i++)
                     One(f, list != null && i < list.Count ? list[i] : null, Naming ? path + "." + (i + 1).ToString("00", CultureInfo.InvariantCulture) : null, depth, slots);
             }

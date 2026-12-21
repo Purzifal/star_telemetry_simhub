@@ -16,8 +16,10 @@ namespace StarTelemetrySimHub
     /// <summary>One reading in the packet.</summary>
     public sealed class Slot
     {
+        public string Name;      // The reading's name.
         public ReadingKind Kind; // How its value is written.
         public int Offset, Size; // Where it sits in the packet, in bytes.
+        public int Needed;       // The most bytes a text needed when it did not fit, otherwise 0.
     }
 
     /// <summary>
@@ -37,6 +39,7 @@ namespace StarTelemetrySimHub
     public sealed class SimHubDefinition
     {
         public const int HeaderSize = 55; // TelemetryHeader, packed.
+        private const int MaxPacket = 60000; // One UDP packet holds at most 65,507 bytes.
 
         /// <summary>Before every reading's name. SimHub then shows DataCorePlugin.GameRawData.Custom_StarTelemetry.(reading).</summary>
         public const string Prefix = "StarTelemetry.";
@@ -54,6 +57,8 @@ namespace StarTelemetrySimHub
         public int PacketLength { get; private set; }
         /// <summary>Where SimHub listens, from the definition.</summary>
         public int UdpPort { get; private set; }
+        /// <summary>Which readings the last Save added and removed, for the log. Empty if none.</summary>
+        public string Changes { get; private set; } = "";
 
         /// <summary>Where SimHub looks for registrations. STAR_TELEMETRY_REGISTRATIONS moves it, for tests.</summary>
         public static string Registrations => Environment.GetEnvironmentVariable("STAR_TELEMETRY_REGISTRATIONS")
@@ -119,24 +124,6 @@ namespace StarTelemetrySimHub
             return path;
         }
 
-        /// <summary>How many entries each list has in the packet. Longer lists are cut.</summary>
-        /// <remarks>A fixed packet needs a fixed number of entries. These cover what the game sends in practice.</remarks>
-        public static int ListSlots(string path)
-        {
-            switch (path)
-            {
-                case "weapons.weapons": return 16;
-                case "weapons.countermeasures": return 4;
-                case "events.events": return 4;
-                case "actor.state.location.hierarchy": return 8;
-                default: return 8;
-            }
-        }
-
-        // Bytes reserved for a text reading, including the zero at the end. Objective text and titles run longer.
-        private static int TextLength(string name) =>
-            name.EndsWith(".text", StringComparison.Ordinal) ? 256 : name.EndsWith(".title", StringComparison.Ordinal) ? 128 : 64;
-
         // How a reading is stored in the packet. SimHub has no 64-bit signed type, so those go as Double.
         private static BinaryDataType Binary(ReadingKind kind)
         {
@@ -193,9 +180,25 @@ namespace StarTelemetrySimHub
             return relative.Replace('/', Path.DirectorySeparatorChar);
         }
 
+        /// <summary>
+        /// Works out the readings for this game's layout and puts them in the user's definition. Changed is true if the
+        /// file had to change. If it all does not fit in one packet, the longest lists and texts are made shorter.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public (Readings Readings, bool Changed) Update(string userDefinition, ProtoMessage frame, LayoutSizes sizes)
+        {
+            while (true)
+            {
+                var readings = new Readings(frame, sizes.ListSlots);
+                var manifest = Build(userDefinition, readings.Kinds, sizes);
+                if (PacketLength <= MaxPacket) return (readings, Save(manifest, userDefinition));
+                if (!sizes.Shrink()) throw new InvalidOperationException("This game version has more telemetry than fits in one SimHub packet.");
+            }
+        }
+
         /// <summary>The user's definition with every reading. Call only after SimHub's folder can be found (see Program).</summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public ExternalSimManifest Build(string userDefinition, IEnumerable<KeyValuePair<string, ReadingKind>> kinds, string gameVersion)
+        public ExternalSimManifest Build(string userDefinition, IEnumerable<KeyValuePair<string, ReadingKind>> kinds, LayoutSizes sizes)
         {
             // SimHub's own loader needs SimHub to be running, so copy the user's settings across one by one.
             var u = JObject.Parse(File.ReadAllText(userDefinition));
@@ -229,19 +232,20 @@ namespace StarTelemetrySimHub
                     detection.FileChecks.Add(new ExternalGameProcessDetectionFileCheck { FileRelativePath = Get<string>(check, "FileRelativePath", "") });
                 m.DetectionProcesses.Add(detection);
             }
-            // The readings: one field each, in order, straight after the header. Only this part ever changes.
+            // The readings: one field each, in order, straight after the header. Only this part ever changes. The game
+            // version is left out, so a game update with the same readings leaves SimHub's definition alone.
             m.TelemetryDefinition.Fields.Clear();
             Slots.Clear();
             var offset = HeaderSize;
             foreach (var r in kinds)
             {
                 var type = Binary(r.Value);
-                var length = type == BinaryDataType.UTF8String ? TextLength(r.Key) : 0;
-                var field = new CustomTelemetryField { Name = Prefix + r.Key, BinaryType = type, Comment = Describe(r.Value) + $" (Star Citizen {gameVersion})" };
+                var length = type == BinaryDataType.UTF8String ? sizes.TextLength(r.Key) : 0;
+                var field = new CustomTelemetryField { Name = Prefix + r.Key, BinaryType = type, Comment = Describe(r.Value) };
                 if (length > 0) field.Length = length;
                 m.TelemetryDefinition.Fields.Add(field);
                 var size = SizeOf(type, length);
-                Slots.Add(new Slot { Kind = r.Value, Offset = offset, Size = size });
+                Slots.Add(new Slot { Name = r.Key, Kind = r.Value, Offset = offset, Size = size });
                 offset += size;
             }
             PacketLength = offset;
@@ -261,12 +265,26 @@ namespace StarTelemetrySimHub
                 m.SaveToFile(temp); // SimHub's code works out the signatures.
                 GameSignature = m.GameSignature;
                 TelemetrySignature = m.TelemetrySignature;
-                if (File.ReadAllText(path) == File.ReadAllText(temp)) return false; // Nothing changed: leave the file alone.
+                Changes = "";
+                var before = File.ReadAllText(path);
+                if (before == File.ReadAllText(temp)) return false; // Nothing changed: leave the file alone.
+                Changes = Compare(before, m);
                 if (!File.Exists(path + ".bak")) File.Copy(path, path + ".bak");   // The user's original, kept once.
                 File.Copy(temp, path, true);
                 return true;
             }
             finally { File.Delete(temp); } // Never leave the temporary file behind, even after an error.
+        }
+
+        // " New: a, b. Gone: c." for the readings that differ from the file as it was.
+        private static string Compare(string before, ExternalSimManifest m)
+        {
+            string Short(string name) => name.StartsWith(Prefix, StringComparison.Ordinal) ? name.Substring(Prefix.Length) : name;
+            var old = (JObject.Parse(before)["TelemetryDefinition"]?["Fields"] as JArray ?? new JArray()).Select(f => Short((string)f["Name"] ?? "")).ToList();
+            var now = m.TelemetryDefinition.Fields.OfType<CustomTelemetryField>().Select(f => Short(f.Name)).ToList();
+            string Part(string title, List<string> names) => names.Count == 0 ? ""
+                : $" {title}: {string.Join(", ", names.Take(20))}{(names.Count > 20 ? $" and {names.Count - 20} more" : "")}.";
+            return Part("New", now.Except(old).ToList()) + Part("Gone", old.Except(now).ToList());
         }
     }
 
@@ -322,7 +340,7 @@ namespace StarTelemetrySimHub
                     case ReadingKind.UInt32: case ReadingKind.Count: Put(b, ref at, Convert.ToUInt32(v), 4); break;
                     case ReadingKind.UInt64: Put(b, ref at, Convert.ToUInt64(v), 8); break;
                     case ReadingKind.Bool: b[at] = (byte)((bool)v ? 1 : 0); break;
-                    default: Utf8(v as string ?? v.ToString(), b, at, s.Size - 1); break;
+                    default: s.Needed = Math.Max(s.Needed, Utf8(v as string ?? v.ToString(), b, at, s.Size - 1)); break;
                 }
             }
         }
@@ -344,13 +362,15 @@ namespace StarTelemetrySimHub
         }
 
         // Cut to fit without splitting a character. The zero after it is already there.
-        private static void Utf8(string text, byte[] b, int at, int max)
+        // Returns the bytes it needed, with that zero, if it had to be cut; otherwise 0.
+        private static int Utf8(string text, byte[] b, int at, int max)
         {
-            if (Encoding.UTF8.GetByteCount(text) <= max) { Encoding.UTF8.GetBytes(text, 0, text.Length, b, at); return; }
+            if (Encoding.UTF8.GetByteCount(text) <= max) { Encoding.UTF8.GetBytes(text, 0, text.Length, b, at); return 0; }
             var bytes = Encoding.UTF8.GetBytes(text); // Rare: too long.
             var n = max;
             while (n > 0 && (bytes[n] & 0xC0) == 0x80) n--;
             Buffer.BlockCopy(bytes, 0, b, at, n);
+            return bytes.Length + 1;
         }
     }
 }

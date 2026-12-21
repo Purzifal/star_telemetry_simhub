@@ -22,7 +22,7 @@ Star Telemetry uses SimHub's [External Sim Integration](https://manual.simhubdas
 
 - **Readings only.** It never sends anything to the game and never acts on your behalf.
 - **Stays on your PC.** Nothing goes over the internet.
-- **Keeps up with the game.** The telemetry layout is read from the game itself, so game updates are picked up without a new release.
+- **Keeps up with the game.** When a game update adds telemetry, the new readings appear in SimHub by themselves: no new release and no SimHub restart. Readings that are still in the game keep their names, so your dashboards keep working.
 - **Free.** No ads, no paid features.
 
 > [!NOTE]
@@ -70,7 +70,7 @@ Star Telemetry uses SimHub's [External Sim Integration](https://manual.simhubdas
 | **From the game's folder** | Only the telemetry layout inside `StarCitizen.exe`, read only. Nothing in the game folder is changed, and the game's settings files are not read. |
 | **From you** | The Game Telemetry Passphrase, pasted into the bridge's window. |
 | **Where it goes** | Only to SimHub on the same PC (UDP to 127.0.0.1). Nothing is sent over the internet, shared with anyone, or collected. |
-| **What is kept** | In `%LocalAppData%\StarTelemetry`: the settings (the passphrase, encrypted for your Windows account only), the saved layout (latest game version only), the Star Citizen definition it added for SimHub (if it added one), and a log of status messages that never contains the passphrase and is started again once it passes 1 MB. |
+| **What is kept** | In `%LocalAppData%\StarTelemetry`: the settings (the passphrase, encrypted for your Windows account only), the saved layout (latest game version only), the sizes learned for lists and texts, the Star Citizen definition it added for SimHub (if it added one), and a log of status messages that never contains the passphrase and is started again once it passes 1 MB. |
 
 ### Removing it
 
@@ -103,14 +103,24 @@ SimHub adds the `Custom_` itself.
 | **Not sent by the game** | A fixed packet can't hold "nothing", so these are 0 or blank. Use the `.present` readings to tell the difference: `vehicle.present`, `actor.present` and so on for each part, and `<name>.present` for every reading the game can leave out. |
 | **Yes / no** | 1 or 0. |
 | **Choices** | Twice: as text (`vehicle.state.type` = `SPACESHIP`, `GROUND`, `GRAVLEV` or `BOAT`) and as a number (`vehicle.state.type_number`). |
-| **Lists** | A fixed number of entries (16 weapons, 8 location levels, 4 countermeasures, 4 events, 8 for the rest), plus `.count` with how many the game sent. |
-| **Text** | Cut at 64 characters; 128 for titles and 256 for objective text. |
+| **Lists** | A set number of entries (16 weapons, 8 location levels, 4 countermeasures, 4 events, 8 for the rest), which grows by itself up to 64, plus `.count` with how many the game sent. |
+| **Text** | Up to 63 bytes (plain letters take one each); 127 for titles and 255 for objective text. Grows by itself up to 1,023. |
+| **Growing** | When the game sends more than fits, the larger size is remembered and used from the next game start, so SimHub is not interrupted while you play. |
 | **Large whole numbers** | Such as aUEC: sent as decimals and kept exact. |
 | **Events** | Each lasts one frame, so `events.last` keeps the most recent one and `events.total` counts them. |
 | **Contract details** | Sent once by the game, so they're kept until the contract changes. |
 
 > [!NOTE]
 > If the game's telemetry freezes for 5 seconds, the bridge stops sending, so SimHub shows the game as not running instead of old values that look live.
+
+## When the game updates
+
+1. When Star Citizen closes, the bridge waits for it to come back.
+2. When it does, the bridge reads the telemetry layout again and compares the readings.
+3. If any were added or removed, it updates SimHub's definition. SimHub notices and reloads Star Citizen by itself, which takes a few seconds, and dashboards may blink while it does.
+4. If nothing changed, SimHub is left alone.
+
+`bridge.log` in `%LocalAppData%\StarTelemetry` lists the readings that are new or gone (the first 20 of each).
 
 ## How it works
 
@@ -122,7 +132,7 @@ A small program, `StarTelemetry.exe` (the bridge), sits between the game and Sim
 
 1. **Waits** for Star Citizen to start.
 2. **Reads the telemetry layout** straight out of `StarCitizen.exe`, so no `.proto` file is needed and game updates are picked up by themselves. It only reads the file on disk and never touches the running game. The result is saved, so the file is only read again after a game update.
-3. **Fills SimHub's Star Citizen definition** with every reading, using SimHub's own code so it always matches the installed SimHub. The file is only rewritten when the game's layout changes, and SimHub notices the change by itself.
+3. **Fills SimHub's Star Citizen definition** with every reading, using SimHub's own code so it always matches the installed SimHub. The file is only rewritten when the readings change, as described [above](#when-the-game-updates).
 4. **Connects** to the game's telemetry on this PC only, using the passphrase you pasted.
 5. **Sends** every reading to SimHub 60 times a second, repeating the latest game frame in between, since the game sends about 20.
 
@@ -173,6 +183,7 @@ dotnet build tests\IntegrationTest.csproj -c Release -p:OutDir=<folder>\
 | `GameSchema.cs` | Finds the running game and reads the layout from its exe. |
 | `Proto.cs` | The layout, and the decoder for the game's messages. |
 | `Readings.cs` | Turns each frame into the flat list of readings. |
+| `LayoutSizes.cs` | How much room lists and texts get, and how it grows. |
 | `TelemetryClient.cs` | The connection to the game. |
 | `SimHubDefinition.cs` | SimHub's definition file and the packet layout. |
 | `tests\` | The end-to-end test and the stand-in game. |

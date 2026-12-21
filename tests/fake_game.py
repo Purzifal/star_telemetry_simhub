@@ -89,15 +89,15 @@ def stream(_, ctx):
         if t < 3:  # Everything filled in.
             f.CopyFrom(full)
             f.header.sequence = n
-        elif t < 6:  # On foot: no vehicle; a contract whose details come once; 12 weapons; one event.
+        elif t < 6:  # On foot: no vehicle; a contract whose details come once; 20 weapons; one event.
             f.actor.vitals.SetInParent()
             f.actor.state.uec_balance = 5
             f.actor.state.tracked_contract.revision = 7
             if not getattr(ctx, "sent", False):
                 ctx.sent = True
-                f.actor.state.tracked_contract.details.title = "Deliver"
+                f.actor.state.tracked_contract.details.title = "Deliver " + "x" * 200  # Longer than the normal 128.
                 f.events.events.add().type = 6
-            for i in range(12):
+            for i in range(20):  # More than the normal 16.
                 f.weapons.weapons.add().name = f"gun{i + 1}"
             data = f.SerializeToString()
             yield data + bytes([0xFA, 0x01, 0x01, 0x00])  # Field 31, which no proto has.
@@ -117,5 +117,5 @@ server.add_generic_rpc_handlers((grpc.method_handlers_generic_handler(service.fu
 server.add_insecure_port(f"127.0.0.1:{port}")
 server.start()
 print("READY", version, flush=True)  # The test waits for this line.
-time.sleep(50)  # Long enough for the whole test, then stop by itself.
+time.sleep(120)  # Long enough for the whole test, then stop by itself.
 server.stop(0)

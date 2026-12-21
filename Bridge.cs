@@ -164,7 +164,9 @@ namespace StarTelemetrySimHub
             // 2. The running game. The handle is kept for the whole pass to check cheaply that the game is still running.
             using (var game = _testGame == null ? GameSchema.FindRunningGame() : null)
             {
-                var exe = _testGame ?? game?.Path;
+                // A test's stand-in game counts as running for as long as its file exists.
+                var exe = _testGame == null ? game?.Path : File.Exists(_testGame) ? _testGame : null;
+                bool GameRunning() => _testGame == null ? game.Running : File.Exists(_testGame);
                 if (exe == null) { Say("Waiting for Star Citizen."); return; }
 
                 // 3. The passphrase the player pasted into the window. Without it, wait until one is saved or the game closes.
@@ -172,7 +174,7 @@ namespace StarTelemetrySimHub
                 if (!TelemetryClient.IsUsablePassphrase(passphrase))
                 {
                     Say("No telemetry passphrase yet. Open StarTelemetry.exe and paste the Game Telemetry Passphrase from Star Citizen (Options > Comms, FOIP, VR & Head Tracking).");
-                    while (!_settingsChanged && (game == null || game.Running))
+                    while (!_settingsChanged && GameRunning())
                         await Task.Delay(1000, _stop.Token).ConfigureAwait(false);
                     return;
                 }
@@ -182,25 +184,28 @@ namespace StarTelemetrySimHub
                 var (schema, version) = GameSchema.Load(exe, Path.Combine(BridgeSettings.Folder, "cache"));
                 GameVersion = version;
 
-                // 5. Put every reading into the definition. SimHub reloads it by itself when the file changes.
-                var client = new TelemetryClient(schema, passphrase, settings.TelemetryPort, SimHubDefinition.ListSlots);
-                client.Log += m => Log?.Invoke("Telemetry: " + m);
+                // 5. Put every reading into the definition, with the room learned from earlier games. The file is only
+                // written when the readings changed.
+                var sizes = new LayoutSizes(BridgeSettings.Folder);
                 var definition = new SimHubDefinition();
-                if (definition.Save(definition.Build(userDefinition, client.Kinds, version), userDefinition))
-                    Log?.Invoke($"Readings for game {version} written to {userDefinition}: {client.Kinds.Count} readings, {definition.PacketLength} bytes.");
+                var (readings, changed) = definition.Update(userDefinition, schema.Frame, sizes);
+                if (changed)
+                    Log?.Invoke($"Readings for game {version} written to {userDefinition}: {readings.Kinds.Count} readings, {definition.PacketLength} bytes.{definition.Changes}");
                 Definition = definition;
-                ReadingCount = client.Kinds.Count;
+                ReadingCount = readings.Kinds.Count;
 
                 // 6. Connect to the game and send to SimHub until something changes.
+                var client = new TelemetryClient(schema, readings, passphrase, settings.TelemetryPort);
+                client.Log += m => Log?.Invoke("Telemetry: " + m);
                 _client = client;
                 client.Start();
-                await Send(client, definition, game).ConfigureAwait(false);
+                await Send(client, definition, sizes, GameRunning).ConfigureAwait(false);
             }
         }
 
         // Sends the latest values to SimHub until the game closes or the settings change (for example a new passphrase
         // pasted after Regenerate, which the game answers by refusing the old one).
-        private async Task Send(TelemetryClient client, SimHubDefinition definition, GameSchema.GameProcess game)
+        private async Task Send(TelemetryClient client, SimHubDefinition definition, LayoutSizes sizes, Func<bool> gameRunning)
         {
             // Positions of the few readings the packet header needs, looked up once. -1 if this game version lacks one.
             var readings = client.Readings;
@@ -218,7 +223,7 @@ namespace StarTelemetrySimHub
                 var wasInGame = false;
                 long lastEvents = 0;
                 var next = clock.Elapsed; // When the next packet is due.
-                while (!_settingsChanged && (game == null || game.Running))
+                while (!_settingsChanged && gameRunning())
                 {
                     // Only send while live values arrive. When the game's telemetry stops or freezes, SimHub sees no
                     // packets and shows the game as not running, instead of old values that look live.
@@ -241,6 +246,11 @@ namespace StarTelemetrySimHub
                         PacketWriter.Write(definition, header, values, packet);
                         udp.Send(packet, packet.Length);
                         Interlocked.Increment(ref _packets);
+
+                        // Once a second: did a list or text not fit? Remember it for the next game start. Changing the
+                        // definition now would interrupt SimHub in the middle of a game.
+                        if (header.Counter % SendHz == 0 && sizes.Learn(readings, definition) is string grown)
+                            Log?.Invoke("More room from the next game start: " + grown);
                     }
 
                     // Keep a steady 60 a second: aim at a fixed schedule rather than "wait 1/60 s", so small delays
