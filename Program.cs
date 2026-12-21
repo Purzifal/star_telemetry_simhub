@@ -4,8 +4,11 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Management;
+using System.Net.Http;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 
 namespace StarTelemetrySimHub
@@ -16,7 +19,8 @@ namespace StarTelemetrySimHub
     /// </summary>
     /// <remarks>
     /// Command line: --headless runs without a window even when not started by SimHub; --test-game PATH uses that exe
-    /// instead of looking for the running game (for testing).
+    /// instead of looking for the running game (for testing); --check-updates makes the automatic update check, if the
+    /// player turned it on and it is due.
     /// </remarks>
     public static class Program
     {
@@ -41,6 +45,9 @@ namespace StarTelemetrySimHub
                 return File.Exists(path) ? Assembly.LoadFrom(path) : null;
             };
 
+            if (args.Contains(CheckUpdates)) { ShowUpdate(simHubFolder); return 0; }
+            Updates.CleanUp(); // A download that is installed by now.
+
             var testGame = Arg(args, "--test-game");
             using (var simhub = SimHubParent())
             // A named lock shared by every copy for this Windows user: whoever holds it is the copy that sends.
@@ -52,7 +59,7 @@ namespace StarTelemetrySimHub
                     if (simhub != null || args.Contains("--headless")) return sender ? RunHeadless(testGame, simhub) : 0; // Already running.
                     // Opened by the user: the window. If another copy is already sending, the window only edits settings.
                     var app = new Application();
-                    return app.Run(new MainWindow(sender ? new Bridge(Assembly.GetExecutingAssembly().Location, testGame) : null));
+                    return app.Run(new MainWindow(sender ? new Bridge(ExePath, testGame) : null, simHubFolder));
                 }
                 finally { if (sender) single.ReleaseMutex(); }
             }
@@ -61,7 +68,10 @@ namespace StarTelemetrySimHub
         // Runs without a window until SimHub ends this process, or SimHub itself closes.
         private static int RunHeadless(string testGame, Process simhub)
         {
-            using (var bridge = new Bridge(Assembly.GetExecutingAssembly().Location, testGame))
+            // The update check runs as a separate program, so the bridge itself never goes online and SimHub can
+            // restart it without closing the message.
+            if (simhub != null && UpdateSettings.Load().Due) using (Process.Start(new ProcessStartInfo(ExePath, CheckUpdates) { UseShellExecute = true })) { }
+            using (var bridge = new Bridge(ExePath, testGame))
             using (var watcher = WatchSettings(bridge))
             {
                 bridge.Log += WriteLog;
@@ -71,6 +81,34 @@ namespace StarTelemetrySimHub
                 else Thread.Sleep(Timeout.Infinite);
             }
             return 0;
+        }
+
+        private const string CheckUpdates = "--check-updates";
+        private static string ExePath => Assembly.GetExecutingAssembly().Location;
+
+        // The automatic check: asks GitHub once, and shows the message only if there is a new version that was not skipped.
+        [MethodImpl(MethodImplOptions.NoInlining)] // Uses a library from SimHub's folder.
+        private static void ShowUpdate(string simHubFolder)
+        {
+            using (var single = new Mutex(false, @"Local\StarTelemetryUpdateCheck"))
+            {
+                try { if (!single.WaitOne(0, false)) return; } // The message is still open from last time.
+                catch (AbandonedMutexException) { }
+                try
+                {
+                    if (!UpdateSettings.Load().Due) return;
+                    UpdateSettings.Change(s => s.LastCheck = DateTime.UtcNow); // Before asking, so a failure is not repeated all day.
+                    var updates = new Updates();
+                    var release = Task.Run(() => updates.FindNewer()).GetAwaiter().GetResult();
+                    WriteLog("Update check: " + (release == null ? "no newer version." : $"version {release.Version} is out."));
+                    if (release == null || release.Version.ToString() == UpdateSettings.Load().Skipped) return;
+                    // Not activated: the message opens without taking the keyboard away from a game.
+                    new Application().Run(new UpdateWindow(release, updates, Path.GetDirectoryName(ExePath), simHubFolder) { ShowActivated = false });
+                }
+                // No internet, or an answer that makes no sense: try again another day.
+                catch (Exception e) when (e is HttpRequestException || e is OperationCanceledException || e is Newtonsoft.Json.JsonException || e is IOException || e is UnauthorizedAccessException) { WriteLog("Update check: " + e.Message); }
+                finally { single.ReleaseMutex(); }
+            }
         }
 
         /// <summary>Tells the bridge when the settings file changes, for example from the window of a second copy.</summary>

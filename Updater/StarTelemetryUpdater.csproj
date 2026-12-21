@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Replaces Star Telemetry's files with a new version. One file that needs nothing but Windows, so it can run from anywhere. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <PlatformTarget>x86</PlatformTarget>
+    <UseWPF>true</UseWPF>
+    <LangVersion>latest</LangVersion>
+    <EnableDefaultItems>false</EnableDefaultItems>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <GenerateSupportedRuntime>false</GenerateSupportedRuntime>
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="*.cs;..\Theme.cs;..\UpdateFiles.cs" />
+    <EmbeddedResource Include="..\update-key.xml" LogicalName="update-key.xml" />
+    <Reference Include="System.IO.Compression" />
+  </ItemGroup>
+</Project>

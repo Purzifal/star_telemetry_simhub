@@ -1,29 +1,20 @@
 // The window shown when the user opens StarTelemetry.exe: status, passphrase box and instructions.
 using System;
 using System.IO;
+using System.Net.Http;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Media;
 using System.Windows.Shapes;
 using System.Windows.Threading;
+using static StarTelemetrySimHub.Theme;
 
 namespace StarTelemetrySimHub
 {
     /// <summary>The passphrase and the bridge's status. Built in code to keep the program to one file per part.</summary>
     public sealed class MainWindow : Window
     {
-        // Dark colours, close to SimHub's own look.
-        private static readonly Brush Back = Solid(0x1E, 0x1F, 0x22), Field = Solid(0x2B, 0x2D, 0x31), Text = Solid(0xE6, 0xE8, 0xEB), Dim = Solid(0x9A, 0xA0, 0xA6);
-
-        // A brush that can never change. WPF can then share it freely without tracking changes.
-        private static Brush Solid(byte r, byte g, byte b)
-        {
-            var brush = new SolidColorBrush(Color.FromRgb(r, g, b));
-            brush.Freeze();
-            return brush;
-        }
-
         private readonly Bridge _bridge; // null when another copy is already sending: this window only edits settings.
         private readonly FileSystemWatcher _watcher; // Tells the bridge when settings.txt changes. null with no bridge.
         private readonly DispatcherTimer _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) }; // Refreshes the status twice a second.
@@ -36,18 +27,18 @@ namespace StarTelemetrySimHub
         private readonly Ellipse _light = new Ellipse { Width = 12, Height = 12, Margin = new Thickness(0, 0, 10, 0), Fill = Brushes.Orange }; // Green, orange or red.
         private readonly TextBlock _details = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = Dim, Margin = new Thickness(0, 6, 0, 0) };
 
+        private readonly CheckBox _automatic = new CheckBox { Content = new TextBlock { Text = UpdateWindow.Automatic, FontWeight = FontWeights.SemiBold }, Foreground = Text };
+        private readonly TextBlock _updateNote = new TextBlock { TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0) };
+        private readonly Button _checkNow;
+        private readonly string _simHubFolder;
+
         /// <param name="bridge">The bridge to run and show, or null if another copy is already sending.</param>
-        public MainWindow(Bridge bridge)
+        /// <param name="simHubFolder">Passed on to the updater, so it can offer to open SimHub again.</param>
+        public MainWindow(Bridge bridge, string simHubFolder)
         {
             _bridge = bridge;
-            Title = "Star Telemetry for SimHub";
-            Width = 620;
-            SizeToContent = SizeToContent.Height;
-            ResizeMode = ResizeMode.CanMinimize;
-            Background = Back;
-            Foreground = Text;
-            FontFamily = new FontFamily("Segoe UI");
-            FontSize = 13;
+            _simHubFolder = simHubFolder;
+            Apply(this, 620);
 
             // The passphrase row: [box][Show][Save].
             foreach (var box in new Control[] { _hidden, _shown })
@@ -90,10 +81,20 @@ namespace StarTelemetrySimHub
                 Text = "Opening this program once adds Star Citizen to SimHub, unless SimHub already has it. After that, SimHub starts the bridge by itself when it needs it, so this window can be closed." };
 
             // The licence asks community tools to say they are independent.
-            var unofficial = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = Dim, Margin = new Thickness(0, 12, 0, 0), FontSize = 11,
+            var unofficial = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = Dim, Margin = new Thickness(0, 12, 0, 0),
                 Text = "Star Telemetry is an independent community tool. It is not made, endorsed or supported by Roberts Space Industries, Cloud Imperium Games or SimHub. It only reads telemetry on this PC and never sends anything to the game." };
 
-            // Top to bottom: status, details, passphrase, note, instructions, SimHub note.
+            // Updates. Everything the check does is said right here, before it is turned on.
+            _automatic.IsChecked = UpdateSettings.Load().Automatic;
+            _automatic.Click += (s, e) => UpdateSettings.Change(u => u.Automatic = _automatic.IsChecked == true);
+            _checkNow = Push("Check for updates now", CheckNow);
+            _checkNow.Margin = new Thickness(0);
+            var updateRow = new DockPanel { Margin = new Thickness(0, 10, 0, 0) };
+            updateRow.Children.Add(_checkNow);
+            updateRow.Children.Add(_updateNote);
+            _updateNote.Text = $"You have version {Updates.Current}.";
+
+            // Top to bottom: status, details, passphrase, note, instructions, updates, SimHub note.
             var panel = new StackPanel { Margin = new Thickness(18) };
             panel.Children.Add(statusRow);
             panel.Children.Add(_details);
@@ -101,6 +102,11 @@ namespace StarTelemetrySimHub
             panel.Children.Add(row);
             panel.Children.Add(_note);
             panel.Children.Add(steps);
+            _automatic.Margin = new Thickness(0, 8, 0, 0);
+            panel.Children.Add(_automatic);
+            panel.Children.Add(Paragraph("When SimHub starts Star Telemetry, it asks GitHub for the latest version, at most once a day. GitHub can see your IP address, as any website can. Nothing about you, your passphrase or your game is sent. Nothing is downloaded unless you press Update.", 6));
+            panel.Children.Add(updateRow);
+            simhub.Margin = new Thickness(0, 18, 0, 0);
             panel.Children.Add(simhub);
             panel.Children.Add(unofficial);
             Content = panel;
@@ -149,6 +155,29 @@ namespace StarTelemetrySimHub
             settings.Save(); // The copy that is sending notices the change.
             SetShown(false);
             _note.Text = text.Length == 0 ? "Passphrase removed." : "Saved.";
+        }
+
+        // The button: asks GitHub now, whatever the tick box says, and shows a skipped version as well.
+        private async void CheckNow()
+        {
+            _checkNow.IsEnabled = false;
+            _updateNote.Text = "Asking GitHub...";
+            try
+            {
+                var updates = new Updates();
+                var release = await updates.FindNewer();
+                if (release == null) _updateNote.Text = $"You have the latest version, {Updates.Current}.";
+                else
+                {
+                    _updateNote.Text = $"You have version {Updates.Current}. Version {release.Version} is out" + (release.Version.ToString() == UpdateSettings.Load().Skipped ? " (you skipped it)." : ".");
+                    var window = new UpdateWindow(release, updates, AppDomain.CurrentDomain.BaseDirectory, _simHubFolder) { Owner = this, WindowStartupLocation = WindowStartupLocation.CenterOwner };
+                    window.ShowDialog();
+                    _automatic.IsChecked = UpdateSettings.Load().Automatic; // It has the same tick box.
+                    if (window.Started) Close(); // The updater replaces this program's files, so it has to close.
+                }
+            }
+            catch (Exception e) when (e is HttpRequestException || e is OperationCanceledException || e is Newtonsoft.Json.JsonException) { _updateNote.Text = "GitHub could not be reached. Try again later."; }
+            _checkNow.IsEnabled = true;
         }
 
         // Copies the bridge's status into the window. Runs on the window's thread, from the timer.

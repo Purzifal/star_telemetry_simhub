@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="icon.png" alt="Star Telemetry" width="460">
+  <img src="icon.jpg" alt="Star Telemetry" width="460">
 </p>
 
 <h1 align="center">Star Telemetry for SimHub</h1>
@@ -21,7 +21,7 @@
 Star Telemetry uses SimHub's [External Sim Integration](https://manual.simhubdash.com/external-sim-integration), so Star Citizen appears in SimHub's games list like any other game, with **345 readings** for dashboards, overlays and devices.
 
 - **Readings only.** It never sends anything to the game and never acts on your behalf.
-- **Stays on your PC.** Nothing goes over the internet.
+- **Your data stays on your PC.** The only thing that goes online is the [update check](#updates), and only if you turn it on or press the button.
 - **Keeps up with the game.** When a game update adds telemetry, the new readings appear in SimHub by themselves: no new release and no SimHub restart. Readings that are still in the game keep their names, so your dashboards keep working.
 - **Free.** No ads, no paid features.
 
@@ -33,6 +33,7 @@ Star Telemetry uses SimHub's [External Sim Integration](https://manual.simhubdas
 - [Requirements](#requirements)
 - [Install](#install)
 - [What it reads, and where it goes](#what-it-reads-and-where-it-goes)
+- [Updates](#updates)
 - [Readings](#readings)
 - [How it works](#how-it-works)
 - [Build and test](#build-and-test)
@@ -69,8 +70,9 @@ Star Telemetry uses SimHub's [External Sim Integration](https://manual.simhubdas
 | **From the game** | The telemetry stream the game offers on this PC (127.0.0.1) once Game Telemetry is on: the readings below, and nothing else. |
 | **From the game's folder** | Only the telemetry layout inside `StarCitizen.exe`, read only. Nothing in the game folder is changed, and the game's settings files are not read. |
 | **From you** | The Game Telemetry Passphrase, pasted into the bridge's window. |
-| **Where it goes** | Only to SimHub on the same PC (UDP to 127.0.0.1). Nothing is sent over the internet, shared with anyone, or collected. |
-| **What is kept** | In `%LocalAppData%\StarTelemetry`: the settings (the passphrase, encrypted for your Windows account only), the saved layout (latest game version only), the sizes learned for lists and texts, the Star Citizen definition it added for SimHub (if it added one), and a log of status messages that never contains the passphrase and is started again once it passes 1 MB. |
+| **Where it goes** | Only to SimHub on the same PC (UDP to 127.0.0.1). Readings are never sent over the internet, shared with anyone, or collected. |
+| **Online** | Only the update check, if you turn it on or press the button: see [Updates](#updates). |
+| **What is kept** | In `%LocalAppData%\StarTelemetry`: the settings (the passphrase, encrypted for your Windows account only), the saved layout (latest game version only), the sizes learned for lists and texts, the Star Citizen definition it added for SimHub (if it added one), your update choices, an update that is downloaded but not installed yet, and a log of status messages that never contains the passphrase and is started again once it passes 1 MB. |
 
 ### Removing it
 
@@ -113,6 +115,30 @@ SimHub adds the `Custom_` itself.
 > [!NOTE]
 > If the game's telemetry freezes for 5 seconds, the bridge stops sending, so SimHub shows the game as not running instead of old values that look live.
 
+## Updates
+
+Star Telemetry can tell you when there is a new version. **You decide: it is off until you turn it on, and nothing is downloaded or changed until you press Update.**
+
+| | |
+|---|---|
+| **Check for updates automatically** | A tick box in the window, off to begin with. When SimHub starts Star Telemetry, it asks GitHub for the latest version, at most once a day. Untick it, there or on the update message, to stop. |
+| **Check for updates now** | A button in the window. Works whether the box is ticked or not. |
+| **What is sent** | A normal web request to GitHub with the program's name. GitHub can see your IP address, as any website can. Nothing about you, your passphrase or your game is sent. |
+
+When there is a new version, a message shows what's new and links to the release:
+
+- **Update** downloads it from GitHub and checks that it is complete and signed by the developer. Then `StarTelemetryUpdater.exe` waits until you close SimHub and replaces Star Telemetry's own files. If anything goes wrong, the old files are put back.
+- **Not now** asks again at the next check.
+- **Skip this version** stays quiet until a newer one comes out.
+
+Your passphrase and settings are kept.
+
+> [!IMPORTANT]
+> **Administrator permission may be required**, depending on where Star Telemetry is installed. If it is, Windows asks first and may show "Unknown publisher", because Star Telemetry is not code-signed. If you say no, nothing is changed.
+
+> [!NOTE]
+> Versions before 0.2.1 can't update themselves. Close SimHub, then unzip the new version over the old one.
+
 ## When the game updates
 
 1. When Star Citizen closes, the bridge waits for it to come back.
@@ -149,7 +175,7 @@ Needs the .NET SDK and SimHub installed (`SIMHUB_INSTALL_PATH`, or the default `
 dotnet build StarTelemetry.csproj -c Release
 ```
 
-The files to ship end up in `dist`.
+The files to ship end up in `dist`. `release.ps1` zips and signs them for a release, which needs the private release key.
 
 </details>
 
@@ -170,6 +196,13 @@ dotnet build tests\IntegrationTest.csproj -c Release -p:OutDir=<folder>\
 <folder>\IntegrationTest.exe tests\fake_game.py "<game>\LIVE\Bin64\StarCitizen.exe" <folder>
 ```
 
+The updater has its own test, against a stand-in for GitHub on this PC. It needs only SimHub:
+
+```
+dotnet build tests\UpdateTest.csproj -c Release -p:OutDir=<folder>\
+<folder>\UpdateTest.exe <folder>
+```
+
 </details>
 
 <details>
@@ -185,8 +218,16 @@ dotnet build tests\IntegrationTest.csproj -c Release -p:OutDir=<folder>\
 | `Readings.cs` | Turns each frame into the flat list of readings. |
 | `LayoutSizes.cs` | How much room lists and texts get, and how it grows. |
 | `TelemetryClient.cs` | The connection to the game. |
+| `UpdateCheck.cs` | Finds, downloads and checks new versions. |
+| `UpdateWindow.cs` | The "update available" message. |
+| `UpdateFiles.cs` | What makes a download trustworthy: checksum and signature. |
+| `Theme.cs` | The look the windows share. |
+| `Updater\` | `StarTelemetryUpdater.exe`, which replaces the files. |
+| `update-key.xml` | The public key that release signatures are checked with. |
+| `Directory.Build.props` | The version. |
+| `release.ps1` | Builds, zips and signs a release. |
 | `SimHubDefinition.cs` | SimHub's definition file and the packet layout. |
-| `tests\` | The end-to-end test and the stand-in game. |
+| `tests\` | The end-to-end test with its stand-in game, and the updater test. |
 
 </details>
 

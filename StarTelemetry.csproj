@@ -8,7 +8,6 @@
     <LangVersion>latest</LangVersion>
     <AssemblyName>StarTelemetry</AssemblyName>
     <RootNamespace>StarTelemetrySimHub</RootNamespace>
-    <Version>0.2.0</Version>
     <EnableDefaultItems>false</EnableDefaultItems>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <AutoGenerateBindingRedirects>false</AutoGenerateBindingRedirects>
@@ -22,6 +21,12 @@
     <PackageReference Include="Grpc.Core" Version="2.46.6" />
     <Reference Include="System.Security" />
     <Reference Include="System.Management" />
+    <Reference Include="System.Net.Http" />
+    <Reference Include="System.IO.Compression" />
+    <Reference Include="System.IO.Compression.FileSystem" />
+    <EmbeddedResource Include="update-key.xml" LogicalName="update-key.xml" />
+    <!-- Built first, and shipped next to this program. -->
+    <ProjectReference Include="Updater\StarTelemetryUpdater.csproj" ReferenceOutputAssembly="false" />
     <!-- Loaded from SimHub's folder when the bridge runs, so the definition always matches the installed SimHub. -->
     <Reference Include="SimHub.Plugins" HintPath="$(SimHubDir)SimHub.Plugins.dll" Private="false" />
     <Reference Include="GameReaderCommon" HintPath="$(SimHubDir)GameReaderCommon.dll" Private="false" />
@@ -30,7 +35,7 @@
   <!-- The files to ship. SimHub's own libraries are not shipped: Program loads them from the SimHub install. -->
   <Target Name="Dist" AfterTargets="Build">
     <ItemGroup>
-      <Dist Include="icon.jpg;LICENSE;THIRD_PARTY_NOTICES.txt;$(OutDir)StarTelemetry.exe;$(OutDir)Grpc.Core.dll;$(OutDir)Grpc.Core.Api.dll;$(OutDir)grpc_csharp_ext.x86.dll" />
+      <Dist Include="icon.jpg;LICENSE;THIRD_PARTY_NOTICES.txt;$(OutDir)StarTelemetry.exe;Updater\bin\$(Configuration)\StarTelemetryUpdater.exe;$(OutDir)Grpc.Core.dll;$(OutDir)Grpc.Core.Api.dll;$(OutDir)grpc_csharp_ext.x86.dll" />
     </ItemGroup>
     <RemoveDir Directories="dist" />
     <Copy SourceFiles="@(Dist)" DestinationFolder="dist" />

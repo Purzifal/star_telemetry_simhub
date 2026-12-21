@@ -1,0 +1,6 @@
+<Project>
+  <!-- The one place for the version: both programs and the release zip use it. The release's tag is v followed by it. -->
+  <PropertyGroup>
+    <Version>0.2.1</Version>
+  </PropertyGroup>
+</Project>

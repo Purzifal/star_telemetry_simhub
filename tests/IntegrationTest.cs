@@ -332,7 +332,7 @@ public static class IntegrationTest
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static void Screenshot(Bridge bridge, string output)
     {
-        var window = new MainWindow(null);
+        var window = new MainWindow(null, null);
         var content = (FrameworkElement)window.Content;
         var host = new Border { Background = window.Background, Child = null };
         window.Content = null;
