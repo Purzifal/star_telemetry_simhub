@@ -17,6 +17,7 @@ namespace StarTelemetryUpdater
         private readonly StackPanel _buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 18, 0, 0) };
         private readonly StackPanel _panel = new StackPanel { Margin = new Thickness(18) };
         private readonly DispatcherTimer _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+        private readonly CheckBox _reopen = new CheckBox { Content = "Open SimHub again when finished", Foreground = Text, IsChecked = true, Margin = new Thickness(0, 14, 0, 0), Visibility = Visibility.Collapsed };
         private bool _installing; // The window stays open while files are being replaced.
 
         /// <param name="installer">What to install, or null when the updater was opened by hand.</param>
@@ -28,7 +29,7 @@ namespace StarTelemetryUpdater
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
             _title.FontSize = 19;
             _title.FontWeight = FontWeights.SemiBold;
-            foreach (var part in new UIElement[] { _title, _text, _buttons }) _panel.Children.Add(part);
+            foreach (var part in new UIElement[] { _title, _text, _reopen, _buttons }) _panel.Children.Add(part);
             Content = _panel;
 
             if (installer == null)
@@ -42,6 +43,8 @@ namespace StarTelemetryUpdater
                 var open = installer.StillOpen();
                 if (open.Count > 0)
                 {
+                    // Only offered if SimHub was open: it is put back the way the player had it.
+                    if (open.Contains("SimHub") && File.Exists(simHub)) _reopen.Visibility = Visibility.Visible;
                     var names = string.Join(" and ", open);
                     Show($"Close {names} to finish updating", $"Star Telemetry {version} is downloaded and checked. It will be installed as soon as {names} {(open.Count > 1 ? "have" : "has")} closed."
                         + (open.Contains("SimHub") ? "\n\nSimHub can stay open next to the clock when its window is closed. Right-click its icon there and choose to exit." : "")
@@ -55,18 +58,23 @@ namespace StarTelemetryUpdater
             async void Install()
             {
                 _installing = true;
+                var reopen = _reopen.Visibility == Visibility.Visible && _reopen.IsChecked == true;
+                _reopen.Visibility = Visibility.Collapsed;
+                // Through Explorer, so SimHub starts as the normal user even if this updater has administrator permission.
+                void OpenSimHub() { using (Process.Start("explorer.exe", "\"" + simHub + "\"")) { } }
                 Show("Installing Star Telemetry " + version, "Replacing the files in " + target + "...");
                 var close = Push("Close", Close);
                 try
                 {
                     await Task.Run(installer.Install);
                     var done = "The new version is installed in " + target + ".";
-                    // Through Explorer, so SimHub starts as the normal user even if this updater has administrator permission.
-                    if (File.Exists(simHub)) Show($"Star Telemetry is now {version}", done, Push("Open SimHub", () => { using (Process.Start("explorer.exe", "\"" + simHub + "\"")) { } Close(); }), close);
+                    if (reopen) Show($"Star Telemetry is now {version}", done + " SimHub is opening again.", close);
+                    else if (File.Exists(simHub)) Show($"Star Telemetry is now {version}", done, Push("Open SimHub", () => { OpenSimHub(); Close(); }), close);
                     else Show($"Star Telemetry is now {version}", done, close);
                 }
                 catch (RollbackFailedException e)
                 {
+                    reopen = false; // Star Telemetry may not work until it is installed again.
                     Show("The update did not finish", e.Message + "\n\nThe old version could not be put back completely. Download Star Telemetry again from its release page and unzip it over " + target + ". Your passphrase and settings are kept.", close);
                 }
                 catch (Exception e) // Whatever it was, the old files are back: say so instead of crashing.
@@ -74,6 +82,7 @@ namespace StarTelemetryUpdater
                     Show("The update did not work", e.Message + "\n\nYour old version was kept and still works.", close);
                 }
                 _installing = false;
+                if (reopen) OpenSimHub(); // Also after a failed update: the old version still works.
             }
 
             _timer.Tick += (s, e) => Check();

@@ -127,7 +127,7 @@ Star Telemetry can tell you when there is a new version. **You decide: it is off
 
 When there is a new version, a message shows what's new and links to the release:
 
-- **Update** downloads it from GitHub and checks that it is complete and signed by the developer. Then `StarTelemetryUpdater.exe` waits until you close SimHub and replaces Star Telemetry's own files. If anything goes wrong, the old files are put back.
+- **Update** downloads it from GitHub and checks that it is complete and signed by the developer. Then `StarTelemetryUpdater.exe` waits until you close SimHub, replaces Star Telemetry's own files, and opens SimHub again unless you untick that. If anything goes wrong, the old files are put back.
 - **Not now** asks again at the next check.
 - **Skip this version** stays quiet until a newer one comes out.
 
@@ -221,6 +221,7 @@ dotnet build tests\UpdateTest.csproj -c Release -p:OutDir=<folder>\
 | `UpdateCheck.cs` | Finds, downloads and checks new versions. |
 | `UpdateWindow.cs` | The "update available" message. |
 | `UpdateFiles.cs` | What makes a download trustworthy: checksum and signature. |
+| `Detached.cs` | Starts the update message so that it stays open when SimHub closes. |
 | `Theme.cs` | The look the windows share. |
 | `Updater\` | `StarTelemetryUpdater.exe`, which replaces the files. |
 | `update-key.xml` | The public key that release signatures are checked with. |

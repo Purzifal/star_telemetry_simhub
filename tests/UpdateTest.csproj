@@ -18,6 +18,7 @@
     <Reference Include="StarTelemetry" HintPath="..\dist\StarTelemetry.exe" Private="false" />
     <Reference Include="StarTelemetryUpdater" HintPath="..\dist\StarTelemetryUpdater.exe" Private="false" />
     <Reference Include="System.Net.Http" />
+    <Reference Include="System.Management" />
     <Reference Include="System.IO.Compression" />
     <Reference Include="Newtonsoft.Json" HintPath="$(SimHubDir)Newtonsoft.Json.dll" Private="false" />
   </ItemGroup>

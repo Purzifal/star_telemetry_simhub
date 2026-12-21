@@ -69,8 +69,8 @@ namespace StarTelemetrySimHub
         private static int RunHeadless(string testGame, Process simhub)
         {
             // The update check runs as a separate program, so the bridge itself never goes online and SimHub can
-            // restart it without closing the message.
-            if (simhub != null && UpdateSettings.Load().Due) using (Process.Start(new ProcessStartInfo(ExePath, CheckUpdates) { UseShellExecute = true })) { }
+            // restart it, or close, without closing the message or the updater.
+            if (simhub != null && UpdateSettings.Load().Due) Detached.Start(ExePath, CheckUpdates);
             using (var bridge = new Bridge(ExePath, testGame))
             using (var watcher = WatchSettings(bridge))
             {

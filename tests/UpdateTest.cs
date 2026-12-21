@@ -39,6 +39,13 @@ public static class UpdateTest
             var path = Path.Combine(Environment.GetEnvironmentVariable("SIMHUB_INSTALL_PATH") ?? @"C:\Program Files (x86)\SimHub\", new AssemblyName(e.Name).Name + ".dll");
             return File.Exists(path) ? Assembly.LoadFrom(path) : null;
         };
+        if (args[0] == "--start") // Started by InJob: starts one program each way, then waits to be ended.
+        {
+            Process.Start(new ProcessStartInfo(args[1], "normal") { UseShellExecute = true });
+            Detached.Start(args[1], "detached");
+            Thread.Sleep(Timeout.Infinite);
+        }
+        if (args[0] == "normal" || args[0] == "detached") { Thread.Sleep(20000); return 0; } // Ends by itself if the test does not.
         Run(args[0]);
         Console.WriteLine(_failed == 0 ? "ALL PASSED" : _failed + " FAILED");
         return _failed;
@@ -205,6 +212,8 @@ public static class UpdateTest
             wait.Users = new Dictionary<string, string> { [Process.GetCurrentProcess().ProcessName] = "SimHub", ["no-such-program"] = "Star Telemetry" };
             Check("waits for SimHub while it is open", wait.StillOpen().SequenceEqual(new[] { "SimHub" }));
 
+            InJob();
+
             // Pictures of the windows, to look at.
             found.Notes = "New readings are added by themselves\n- Example line";
             Picture(new UpdateWindow(found, updates, @"C:\Program Files (x86)\SimHub\StarTelemetry", ""), 560, Path.Combine(output, "message.png"));
@@ -218,6 +227,36 @@ public static class UpdateTest
         }
         listener.Stop();
     }
+
+    // SimHub ends everything it started when it closes. The update message and the updater must survive that.
+    private static void InJob()
+    {
+        string me = Assembly.GetExecutingAssembly().Location, name = Path.GetFileNameWithoutExtension(me);
+        List<string> Running()
+        {
+            using (var search = new System.Management.ManagementObjectSearcher($"SELECT CommandLine FROM Win32_Process WHERE Name = '{name}.exe'"))
+            using (var all = search.Get())
+                return all.Cast<System.Management.ManagementObject>().Select(o => (o["CommandLine"] as string ?? "").Split(' ').Last()).Where(a => a == "normal" || a == "detached").OrderBy(a => a).ToList();
+        }
+        var job = CreateJobObject(IntPtr.Zero, null);
+        var limits = new byte[IntPtr.Size == 4 ? 112 : 144]; // JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+        limits[17] = 0x20; // LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE (0x2000), at byte 16.
+        Check("test: job made like SimHub's", SetInformationJobObject(job, 9, limits, limits.Length));
+        using (var simhub = Process.Start(new ProcessStartInfo(me, $"--start \"{me}\"") { UseShellExecute = false }))
+        {
+            AssignProcessToJobObject(job, simhub.Handle); // Before it has had time to start the others.
+            for (var i = 0; i < 40 && Running().Count < 2; i++) Thread.Sleep(200);
+            Check("SimHub open: both programs run", Running().SequenceEqual(new[] { "detached", "normal" }), string.Join(",", Running()));
+            CloseHandle(job); // SimHub closes.
+            Thread.Sleep(1000);
+            Check("SimHub closed: only the detached program goes on", Running().SequenceEqual(new[] { "detached" }), string.Join(",", Running()));
+        }
+    }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] private static extern IntPtr CreateJobObject(IntPtr security, string name);
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")] private static extern bool SetInformationJobObject(IntPtr job, int kind, byte[] info, int length);
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")] private static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")] private static extern bool CloseHandle(IntPtr handle);
 
     private static void Picture(Window window, double width, string file)
     {
